@@ -1,3 +1,6 @@
 # Build output and caches
 _site/
 __pycache__/
+
+# Local Python environment (WSL/Linux)
+.venv/

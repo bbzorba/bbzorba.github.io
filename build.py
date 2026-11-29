@@ -51,27 +51,32 @@ def project_groups():
     land in "Other projects".
     """
     config = load_json("projects.json")
-    repos = {r["name"]: r for r in github_repos()}
+    # GitHub repository names are case-insensitive, so match them that way
+    repos = {r["name"].lower(): r for r in github_repos()}
     groups = []
+
+    def live(repo):
+        return {"repo": repo["name"], "url": repo["html_url"], "language": repo["language"],
+                "updated": repo["pushed_at"][:10], "stars": repo["stargazers_count"],
+                "fork": repo["fork"]}
 
     for group in config["groups"]:
         projects = []
         for p in group["projects"]:
-            repo = repos.pop(p["repo"], None)
+            repo = repos.pop(p["repo"].lower(), None)
             if repo is None:
+                print(f"  warning: {p['repo']} (data/projects.json) is not on GitHub, skipped")
                 continue
-            projects.append({**p, "url": repo["html_url"], "language": repo["language"],
-                             "updated": repo["pushed_at"][:10], "stars": repo["stargazers_count"]})
+            projects.append({**p, **live(repo)})
         if projects:
             groups.append({**group, "projects": projects})
 
     if repos:
+        print("  warning: not grouped in data/projects.json: " + ", ".join(r["name"] for r in repos.values()))
         groups.append({
             "name": "Other projects", "icon": "📦", "blurb": "Not grouped yet.",
-            "projects": [{"repo": r["name"], "title": r["name"].replace("-", " ").replace("_", " "),
-                          "summary": r["description"] or "", "url": r["html_url"],
-                          "language": r["language"], "updated": r["pushed_at"][:10],
-                          "stars": r["stargazers_count"]} for r in repos.values()],
+            "projects": [{"title": r["name"].replace("-", " ").replace("_", " "),
+                          "summary": r["description"] or "", **live(r)} for r in repos.values()],
         })
     return config["intro"], groups
 

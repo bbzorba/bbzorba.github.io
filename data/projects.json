@@ -1,8 +1,26 @@
 {
-  "intro": "My public work on GitHub, grouped by domain. The list is rebuilt from my GitHub account every day; repositories not listed below show up under \"Other projects\" until they get a group.",
+  "intro": "My public work on GitHub, grouped by what it does. The list is rebuilt from my GitHub account every day; repositories not listed below show up under \"Other projects\" until they get a group.",
   "groups": [
     {
-      "name": "Zephyr RTOS",
+      "name": "Flight Control Stack",
+      "icon": "🛩️",
+      "blurb": "The open-source autopilots behind my drone work.",
+      "projects": [
+        {"repo": "ardupilot", "title": "ArduPilot", "summary": "Fork of ArduPilot: ArduCopter, ArduPlane, ArduRover and ArduSub."},
+        {"repo": "PX4-Autopilot", "title": "PX4 Autopilot", "summary": "Fork of the PX4 Autopilot flight stack."}
+      ]
+    },
+    {
+      "name": "Real-Time kernel development",
+      "icon": "⏱️",
+      "blurb": "Forks of the real-time operating systems I build on and contribute to.",
+      "projects": [
+        {"repo": "zephyr", "title": "Zephyr RTOS", "summary": "Fork of the Zephyr Project."},
+        {"repo": "rt-thread", "title": "RT-Thread", "summary": "Fork of the RT-Thread IoT real-time operating system."}
+      ]
+    },
+    {
+      "name": "Zephyr RTOS applications",
       "icon": "🪁",
       "blurb": "Real-time applications on Zephyr, across vendors.",
       "projects": [
@@ -16,30 +34,39 @@
     {
       "name": "Embedded Linux",
       "icon": "🐧",
-      "blurb": "Kernels, drivers, boot flows and user-space services.",
+      "blurb": "BSPs, kernels, Yocto and PetaLinux builds, boot flows and Linux sensor applications.",
       "projects": [
-        {"repo": "NXP-imx8MPlus-applications", "title": "i.MX 8M Plus client node", "summary": "Cross-compiled Linux service that reports the board's temperatures and system metrics to the Home Hub."},
+        {"repo": "FRDM-iMX8MPlus-Yocto", "title": "FRDM i.MX 8M Plus Yocto", "summary": "Custom Yocto layer and image for NXP's FRDM i.MX 8M Plus, Cortex-M7 boot, flashing scripts and the client node that reports to the Home Hub."},
+        {"repo": "beagleboard-linux", "title": "BeagleBoard Linux kernel", "summary": "Fork of the official BeagleBoard/BeagleBone Linux kernel."},
+        {"repo": "BeagleBoneBlack-Linux-Scripts", "title": "BeagleBone Black Linux scripts", "summary": "Scripts to boot Linux, build kernel modules and device-tree files for the BeagleBone Black."},
         {"repo": "PetaLinux-Projects", "title": "PetaLinux on Zynq", "summary": "PetaLinux builds and hardware designs for AMD/Xilinx Zynq platforms."},
-        {"repo": "Embedded-Linux-Security", "title": "Embedded Linux security", "summary": "Scripts, code and tools for hardening embedded Linux systems."},
         {"repo": "BeagleBoneBlack-Sensor-Applications", "title": "BeagleBone Black sensor applications", "summary": "Sensor drivers and applications on the BeagleBone Black."},
-        {"repo": "BBB-linux-scripts", "title": "BeagleBone Black boot & build scripts", "summary": "Scripts to boot Linux, build kernel modules and device-tree files for the BeagleBone Black."},
-        {"repo": "RaspberryPi-Sensor-Applications", "title": "Raspberry Pi sensor applications", "summary": "C++ sensor applications for the Raspberry Pi."},
-        {"repo": "OpenOCD_Ubuntu_Packaging", "title": "OpenOCD packaging for Ubuntu", "summary": "Building and packaging OpenOCD for Ubuntu."}
+        {"repo": "RaspberryPi-Sensor-Applications", "title": "Raspberry Pi sensor applications", "summary": "C++ sensor applications for the Raspberry Pi."}
       ]
     },
     {
       "name": "MCU firmware",
       "icon": "🔧",
-      "blurb": "Bare-metal and HAL-based firmware for microcontrollers.",
+      "blurb": "Bare-metal and HAL-based firmware for microcontrollers: sensors, displays, motors and access control.",
       "projects": [
-        {"repo": "STM32C5-NUCLEO-Security-Projects", "title": "Security projects on STM32C5", "summary": "Object-oriented C projects exploring the security features of the STM32C5 NUCLEO board."},
-        {"repo": "STM32H7-Nucleo-Sensor-Applications", "title": "STM32H7 sensor applications", "summary": "Sensor applications on the STM32H7 Nucleo using CMSIS and HAL."},
-        {"repo": "STM32F4-DISCO-BareMetal-Projects", "title": "Bare-metal STM32F4", "summary": "Register-level drivers and applications for the STM32F4 Discovery, no HAL."},
+        {"repo": "STM32H7-NUCLEO-Sensor-Applications", "title": "STM32H7 NUCLEO sensor applications", "summary": "Sensor applications on the STM32H7 NUCLEO using CMSIS and HAL."},
         {"repo": "STM32F4-DISCO-Sensor-Applications-Cpp", "title": "STM32F4 sensor applications in C++", "summary": "Object-oriented C++ sensor software on the STM32F4."},
+        {"repo": "STM32F4-DISCO-BareMetal-Projects", "title": "Bare-metal STM32F4", "summary": "Register-level drivers and applications for the STM32F4 Discovery, no HAL."},
         {"repo": "ESP32-Sensor-Applications", "title": "ESP32 sensor applications", "summary": "Sensor applications on the classic ESP32."},
         {"repo": "Infineon-C3M5-Motor-Controller", "title": "Infineon motor controller", "summary": "Motor-control firmware on an Infineon platform."},
         {"repo": "MSP430-LCD-Controller", "title": "MSP430 LCD controller", "summary": "LCD controller firmware for the MSP430FR4311."},
         {"repo": "Arduino-RFID-Gate-Keeper", "title": "RFID gate keeper", "summary": "RFID access gate on an Arduino Uno using SPI and a servo motor."}
+      ]
+    },
+    {
+      "name": "Embedded security & cryptography",
+      "icon": "🔐",
+      "blurb": "Hardware security features, hardened Linux, lightweight cryptography and payment channels.",
+      "projects": [
+        {"repo": "STM32C5-NUCLEO-Security-Projects", "title": "Security projects on STM32C5", "summary": "Object-oriented C projects exploring the security features of the STM32C5 NUCLEO board."},
+        {"repo": "Embedded-Linux-Security", "title": "Embedded Linux security", "summary": "Scripts, code and tools for hardening embedded Linux systems."},
+        {"repo": "simplifiedAES", "title": "Simplified AES", "summary": "Efficient implementation of simplified AES for lightweight cryptography (master's thesis)."},
+        {"repo": "Switches", "title": "Switches payment channels", "summary": "A scalable unidirectional payment channel model on Ethereum."}
       ]
     },
     {
@@ -53,33 +80,15 @@
       ]
     },
     {
-      "name": "Security & cryptography",
-      "icon": "🔐",
-      "blurb": "Lightweight cryptography and distributed ledgers.",
-      "projects": [
-        {"repo": "simplifiedAES", "title": "Simplified AES", "summary": "Efficient implementation of simplified AES for lightweight cryptography (master's thesis)."},
-        {"repo": "Switches", "title": "Switches payment channels", "summary": "A scalable unidirectional payment channel model on Ethereum."}
-      ]
-    },
-    {
       "name": "Software & tools",
       "icon": "💻",
-      "blurb": "Everything that isn't firmware.",
+      "blurb": "Developer tooling, networking, desktop apps and this website.",
       "projects": [
-        {"repo": "bbzorba.github.io", "title": "This website", "summary": "Static site built with Jinja2 and deployed by GitHub Actions; the Live Lab page subscribes to MQTT in the browser."},
-        {"repo": "TCPIP-ServerClient-Application", "title": "TCP/IP server and client", "summary": "A TCP/IP server and client in a single Python file."},
+        {"repo": "bbzorba.github.io", "title": "This website", "summary": "Static site built with Jinja2 and deployed by GitHub Actions; the Live Lab page subscribes to MQTT in the browser and charts the last 24 hours."},
+        {"repo": "OpenOCD-ubuntu-packaging", "title": "OpenOCD packaging for Ubuntu", "summary": "Building and packaging OpenOCD for Ubuntu."},
+        {"repo": "Python-TCP-Server-Client", "title": "Python TCP server and client", "summary": "A TCP/IP server and client in a single Python file."},
         {"repo": "Bookstore-Tracking-App", "title": "Bookstore tracking app", "summary": "Bookstore tracking application written in Python."},
         {"repo": "QR-Decomposition", "title": "QR decomposition", "summary": "Manual implementation of QR decomposition in Python."}
-      ]
-    },
-    {
-      "name": "Upstream projects I work with",
-      "icon": "🍴",
-      "blurb": "Forks of the open-source projects my work builds on.",
-      "projects": [
-        {"repo": "zephyr", "title": "Zephyr RTOS", "summary": "Fork of the Zephyr Project."},
-        {"repo": "rt-thread", "title": "RT-Thread", "summary": "Fork of the RT-Thread IoT real-time operating system."},
-        {"repo": "bbb-kernel-build", "title": "BeagleBone kernel", "summary": "Fork of the BeagleBoard/BeagleBone Linux kernel."}
       ]
     }
   ]

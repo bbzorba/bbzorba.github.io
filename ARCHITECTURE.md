@@ -45,7 +45,7 @@ flowchart LR
 | Projects | `/my_projects` | `data/projects.json` (groups, titles) + GitHub API (links, languages, dates) |
 | Hardware | `/hardware` | `data/hardware.json` |
 | Drones | `/drones` | `templates/drones.html` |
-| Live Lab | `/live` | MQTT, in the browser |
+| Live Lab | `/live` | MQTT, in the browser; 24 h charts from the browser's own history plus the hub's `history` topic |
 | Travel | `/travel_blog` | `data/blog_posts.json` |
 | Contact | `/contact` | FormSubmit, in the browser |
 | Sports | `/sports/...` | templates |
@@ -79,9 +79,14 @@ after each deploy.
 ## 3. Live Lab: publish/subscribe
 
 The page subscribes to the hub's MQTT topics straight from the browser
-(MQTT.js over secure WebSocket). Both topics are retained, so a visitor
+(MQTT.js over secure WebSocket). The topics are retained, so a visitor
 sees the latest values immediately instead of waiting for the next
 10-second publish.
+
+The sensors themselves are not on MQTT: the hub polls the BME688 (and
+later the SCD40) over I2C on its 10-second sampler tick, and the client
+nodes POST their readings to the hub over HTTP. MQTT is only the hop from
+the hub to the browsers.
 
 ```mermaid
 sequenceDiagram
@@ -93,21 +98,78 @@ sequenceDiagram
 
     V->>P: GET /live/
     P-->>V: HTML + MQTT.js
+    V->>V: load this browser's saved 24 h history (localStorage)
     V->>B: CONNECT (wss://broker.hivemq.com:8884/mqtt)
-    V->>B: SUBSCRIBE bbzorba/home-hub/v1/state and /status
-    B-->>V: retained status ("online"/"offline") + last state
+    V->>B: SUBSCRIBE .../state, .../status, .../history
+    B-->>V: retained status, last state, last history
     loop every 10 s
-        H->>B: PUBLISH state {hub, env, nodes[]}
+        H->>B: PUBLISH state {ts, hub, env, nodes}
         B-->>V: state
-        V->>V: re-render cards, update "updated x s ago"
+        V->>V: update tiles, add a point to the charts
     end
     Note over V: no message for 30 s → "No update for x s"<br/>status "offline" (hub's last will) → greyed out
 ```
 
-The page renders `nodes[]` generically, one card per node with whatever
-sensors it reports. A new node added on the hub side (see the hub's
-[README.md](https://github.com/bbzorba/ESP32C6-Zephyr-IoT-Projects/blob/main/applications/web_app/README.md), §6)
-therefore shows up here without any website change.
+### 3.1 Topics and payloads
+
+| Topic | Retained | Content |
+|---|---|---|
+| `<prefix>/status` | yes | `online`, or the last will `offline` |
+| `<prefix>/state` | yes | every 10 s, below |
+| `<prefix>/history` | yes | optional: the last 24 h, below |
+
+`state`:
+
+```json
+{
+  "ts": 1764424800,
+  "hub":   {"chip_temp_c": 24.6, "cpu_load_pct": 1.2, "uptime_s": 1110, "rssi": -53},
+  "env":   {"ok": true, "temp_c": 22.47, "humidity": 43.5, "pressure_hpa": 963.3,
+            "co2_ok": true, "co2_ppm": 612},
+  "nodes": {"now": 1110, "nodes": [{"model": "...", "online": true,
+            "sensors": [{"name": "...", "value": 48.2, "unit": "°C"}]}]}
+}
+```
+
+- `ts`: Unix time in seconds (UTC) from the hub's SNTP-synced clock.
+  Optional. Without it the page timestamps a reading when it arrives, and
+  it skips the retained `state` on connect for the charts because that
+  message may be hours old.
+- `env.ok: false`: no BME688. Temperature, humidity and pressure show N/A.
+- `co2_ppm`: SCD40 CO₂ as an integer in ppm. CO₂ shows N/A if the field is
+  missing, null, 0 or below, or if `co2_ok` is false.
+- `nodes[]` is rendered generically, one card per node with whatever
+  sensors it reports. A new node added on the hub side (see the hub's
+  [README.md](https://github.com/bbzorba/ESP32C6-Zephyr-IoT-Projects/blob/main/applications/web_app/README.md), §6)
+  shows up here without a website change. The i.MX 8M Plus node lives in
+  [FRDM-iMX8MPlus-Yocto](https://github.com/bbzorba/FRDM-iMX8MPlus-Yocto/tree/main/apps/home_hub_node).
+
+`history`, oldest value first, the last one taken at `end`; `null` for a
+missing reading:
+
+```json
+{"step": 300, "end": 1764424800,
+ "temp_c": [21.9, 22.0, ...], "humidity": [...], "pressure_hpa": [...], "co2_ppm": [...]}
+```
+
+At a 5-minute step that is 288 values per series, about 6 KB.
+
+### 3.2 Where the 24 h charts get their data
+
+The site has no server or database, so the charts combine two sources:
+
+1. **This browser.** Every live reading is stored as one point per minute
+   in `localStorage` for 24 h. A visitor who comes back sees what their
+   browser collected while the page was open, and nothing from the time
+   it was closed.
+2. **The hub's `history` topic.** When the hub publishes it, every visitor
+   gets the full 24 h at once. The page merges it with its own points;
+   where both have a value for the same minute, the live reading wins.
+
+Value colours (green, yellow, red) and the comfortable bands are set in
+`SERIES` at the top of the script in `templates/live.html`. Pressure is
+the sensor's station pressure (about 60 hPa below sea level at Munich),
+and its range is set for that.
 
 The topic prefix `bbzorba/home-hub/v1` must match `CONFIG_APP_MQTT_TOPIC_PREFIX`
 in the hub firmware.
@@ -138,6 +200,9 @@ link in it is clicked. A hidden `_honey` field filters simple spam bots.
   or patch.
 - **Projects page is only as fresh as the last build.** The daily cron
   rebuild picks up new repositories.
+- **The 24 h charts are only complete with the hub's help.** Without the
+  `history` topic each browser only charts what it saw while the page was
+  open; without `ts` in `state`, readings are stamped with the arrival time.
 - **Live data depends on the public broker.** The topic prefix must match
   the hub's `CONFIG_APP_MQTT_TOPIC_PREFIX`; anyone who knows it could
   publish fake values (a private broker with a read-only user fixes that).

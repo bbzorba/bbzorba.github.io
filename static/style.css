@@ -11,6 +11,7 @@
     --accent-soft: #f6dfc8;
     --sky: #2f6f8a;
     --ok: #2e9e4f;
+    --warn: #b07800;
     --bad: #c0392b;
     --header: #1d2830;
     --header-ink: #f2e9dc;
@@ -31,6 +32,9 @@
         --accent: #f0934a;
         --accent-soft: #3a2a1d;
         --sky: #74b6d2;
+        --ok: #4fbf6c;
+        --warn: #e3b341;
+        --bad: #ec6f61;
         --header: #0f1316;
         --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .25);
     }

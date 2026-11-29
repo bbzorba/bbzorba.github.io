@@ -1,32 +1,19 @@
 {% extends "base.html" %}
+{% set title = "Travel" %}
 {% block content %}
+<p class="kicker">Travel</p>
 <h1>My Travel Blog ✈️</h1>
+<p class="lead">{{ posts.lived | length + posts.visited | length }} countries lived in or visited so far, {{ posts.want_to_go | length }} more on the list.</p>
 
-<h2 style="margin-top: 2.5rem;">Lived</h2>
-{% for post in posts.lived %}
+{% for key, heading in [("lived", "Lived"), ("visited", "Visited"), ("want_to_go", "Want to Go")] %}
+<h2 style="margin-top: 2.5rem;">{{ heading }} ({{ posts[key] | length }})</h2>
+{% for post in posts[key] %}
     <div>
         <h4>{{ post["title"] }}</h4>
         <p>{{ post["content"] }}</p>
         <hr>
     </div>
 {% endfor %}
-
-<h2 style="margin-top: 2.5rem;">Visited</h2>
-{% for post in posts.visited %}
-    <div>
-        <h4>{{ post["title"] }}</h4>
-        <p>{{ post["content"] }}</p>
-        <hr>
-    </div>
-{% endfor %}
-
-<h2 style="margin-top: 2.5rem;">Want to Go</h2>
-{% for post in posts.want_to_go %}
-    <div>
-        <h4>{{ post["title"] }}</h4>
-        <p>{{ post["content"] }}</p>
-        <hr>
-    </div>
 {% endfor %}
 
 {% endblock %}

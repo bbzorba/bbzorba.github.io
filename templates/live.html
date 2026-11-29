@@ -6,28 +6,37 @@
 <h1>Live from my home lab 📡</h1>
 <p class="lead">
     Real-time readings from my ESP32-C6 hub (Zephyr RTOS) with a Bosch BME688
-    sensor, and from an NXP i.MX 8M Plus board that reports to it. The hub
-    publishes every 10 seconds over MQTT; this page subscribes directly from
-    your browser.
+    environment sensor and a Sensirion SCD40 CO₂ sensor, plus any client node
+    that reports to it, such as my NXP i.MX 8M Plus board. The hub publishes
+    every 10 seconds over MQTT; this page subscribes directly from your browser.
 </p>
 <p class="live-status"><span id="dot" class="live-dot"></span> <span id="status">Connecting…</span></p>
 
 <div id="cards">
-    <section class="live-card">
-        <h3>🌡️ Room (BME688)</h3>
-        <div class="live-grid" id="env"></div>
-    </section>
-    <section class="live-card">
-        <h3>📶 Hub (ESP32-C6)</h3>
-        <div class="live-grid" id="hub"></div>
-    </section>
+    <div class="live-top">
+        <section class="live-card">
+            <h3>🌡️ Room (BME688 &amp; SCD40)</h3>
+            <div class="live-grid live-grid-2" id="env"></div>
+        </section>
+        <section class="live-card">
+            <h3>📶 Hub (ESP32-C6)</h3>
+            <div class="live-grid live-grid-2" id="hub"></div>
+        </section>
+    </div>
+
+    <div class="charts-head">
+        <h2>Last 24 hours</h2>
+        <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: comfortable range.</p>
+    </div>
+    <div class="charts" id="charts"></div>
+
     <div id="nodes"></div>
 </div>
 
-<p style="color:#888; font-size: 0.9rem; margin-top: 2rem;">
+<p class="muted" style="font-size: 0.9rem; margin-top: 2rem;">
     Source code:
-    <a href="https://github.com/bbzorba/ESP32C6-Zephyr-IoT-Projects" target="_blank">ESP32C6-Zephyr-IoT-Projects</a>,
-    <a href="https://github.com/bbzorba/NXP-imx8MPlus-applications" target="_blank">NXP-imx8MPlus-applications</a>
+    <a href="https://github.com/bbzorba/ESP32C6-Zephyr-IoT-Projects" target="_blank">ESP32C6-Zephyr-IoT-Projects</a> (hub),
+    <a href="https://github.com/bbzorba/FRDM-iMX8MPlus-Yocto/tree/main/apps/home_hub_node" target="_blank">FRDM-iMX8MPlus-Yocto</a> (i.MX 8M Plus node)
 </p>
 
 <style>
@@ -36,10 +45,56 @@
 .live-dot.on { background: var(--ok); box-shadow: 0 0 0 4px rgba(46, 158, 79, .18); }
 .live-dot.off { background: var(--bad); }
 .live-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 22px; margin: 16px 0; }
+.live-top { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.live-grid-2 { grid-template-columns: 1fr 1fr; gap: 16px 14px; }
 .live-k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
-.live-v { font: 600 1.45rem var(--font-head); font-variant-numeric: tabular-nums; }
-.stale .live-v { color: var(--muted); }
+.live-v { font: 600 1.45rem var(--font-head); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-lvl { color: var(--muted); font-size: 0.8rem; display: flex; align-items: center; gap: 6px; min-height: 1.2em; }
+.live-lvl::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: none; }
+.lvl-good .live-v, .lvl-good .chart-now { color: var(--ok); }
+.lvl-fair .live-v, .lvl-fair .chart-now { color: var(--warn); }
+.lvl-poor .live-v, .lvl-poor .chart-now { color: var(--bad); }
+.lvl-good .live-lvl::before { display: block; background: var(--ok); }
+.lvl-fair .live-lvl::before { display: block; background: var(--warn); }
+.lvl-poor .live-lvl::before { display: block; background: var(--bad); }
+.na .live-v, .na.chart-now { color: var(--muted); }
+.stale .live-v, .stale .chart-now { color: var(--muted) !important; }
+
+.charts-head { margin-top: 1.6rem; }
+.charts-head h2 { margin: 0 0 .2rem; }
+.charts-head p { margin: 0; font-size: .92rem; }
+.hint-touch { display: none; }
+@media (hover: none) { .hint-hover { display: none; } .hint-touch { display: inline; } }
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+.chart-card { padding: 16px 18px 12px; }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.chart-head h3 { margin: 0; }
+.chart-now { font: 600 1.2rem var(--font-head); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-meta { color: var(--muted); font-size: .82rem; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+.chart { position: relative; height: 170px; touch-action: pan-y; -webkit-tap-highlight-color: transparent; cursor: crosshair; border-radius: 8px; }
+.chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.c-grid { stroke: var(--line); stroke-width: 1; }
+.c-axis { stroke: var(--muted); stroke-opacity: .45; stroke-width: 1; }
+.c-label { fill: var(--muted); font: 11px var(--font); font-variant-numeric: tabular-nums; }
+.c-band { fill: var(--ok); fill-opacity: .1; }
+.c-line { fill: none; stroke: var(--sky); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.c-dot { fill: var(--sky); stroke: var(--surface); stroke-width: 2; }
+.c-cross { stroke: var(--ink); stroke-opacity: .35; stroke-width: 1; }
+.c-empty { fill: var(--muted); font: 13px var(--font); }
+.chart-tip { position: absolute; top: 0; left: 0; pointer-events: none; background: var(--header); color: var(--header-ink); border-radius: 8px; padding: 5px 9px; font-size: .8rem; line-height: 1.35; white-space: nowrap; border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 4px 14px rgba(0, 0, 0, .2); z-index: 2; }
+.chart-tip b { font: 600 .95rem var(--font-head); font-variant-numeric: tabular-nums; display: block; }
+.chart-tip[hidden] { display: none; }
+
+@media (max-width: 820px) {
+    .live-top, .charts { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+    .live-card { padding: 16px; margin: 12px 0; }
+    .live-v { font-size: 1.3rem; }
+    .chart { height: 150px; }
+}
 </style>
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
@@ -48,7 +103,32 @@
 var BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 var PREFIX = 'bbzorba/home-hub/v1';
 
-var hubOnline = null, lastMsg = 0;
+// Room values: where they come from in the state message, and their ranges.
+// good = green, fair = yellow, anything outside fair = red. Labels go
+// [far below, below, in range, above, far above].
+// Pressure is the sensor's raw (station) pressure, about 60 hPa below
+// sea-level pressure at Munich's ~520 m; the ranges are set for that.
+var SERIES = [
+    { key: 'temp_c', name: 'Temperature', unit: '°C', dec: 1, minSpan: 2,
+      good: [20, 25], fair: [18, 27], empty: [18, 27], bandText: 'comfortable 20–25 °C',
+      labels: ['Cold', 'Cool', 'Comfortable', 'Warm', 'Hot'] },
+    { key: 'humidity', name: 'Humidity', unit: '%', dec: 1, minSpan: 6,
+      good: [40, 50], fair: [30, 60], empty: [30, 60], bandText: 'comfortable 40–50 %',
+      labels: ['Very dry', 'Dry', 'Comfortable', 'Humid', 'Very humid'] },
+    { key: 'pressure_hpa', name: 'Pressure', unit: 'hPa', dec: 1, minSpan: 4,
+      good: [940, 975], fair: [925, 990], empty: [940, 975], bandText: 'normal 940–975 hPa',
+      labels: ['Very low', 'Low', 'Normal', 'High', 'Very high'] },
+    { key: 'co2_ppm', name: 'CO₂ level', unit: 'ppm', dec: 0, minSpan: 150,
+      good: [0, 800], fair: [0, 1200], empty: [400, 1200], bandText: 'fresh air below 800 ppm',
+      labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] }
+];
+
+var DAY = 86400;          // chart window, seconds
+var BUCKET = 60;          // one stored point per minute
+var GAP = 15 * 60;        // break the line where readings are missing longer
+var STORE_KEY = 'livelab.history.v1';
+
+var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; });
 
 function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
@@ -56,13 +136,9 @@ function esc(s) {
     });
 }
 
-function tiles(items) {
-    return items.map(function (t) {
-        return '<div><div class="live-k">' + esc(t[0]) + '</div><div class="live-v">' + esc(t[1]) + '</div></div>';
-    }).join('');
-}
-
 function fixed(v, d) { return Number(v).toFixed(d); }
+
+function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
 
 function duration(s) {
     if (s < 3600) return Math.floor(s / 60) + ' min';
@@ -70,20 +146,123 @@ function duration(s) {
     return Math.floor(s / 86400) + ' d ' + Math.floor(s % 86400 / 3600) + ' h';
 }
 
+function fmtVal(i, v) { return v === null ? 'N/A' : fixed(v, SERIES[i].dec) + ' ' + SERIES[i].unit; }
+
+// 'good' | 'fair' | 'poor' and a word for the tile, or null if no value
+function level(i, v) {
+    var s = SERIES[i];
+    if (v === null) return null;
+    if (v < s.fair[0]) return ['poor', s.labels[0]];
+    if (v < s.good[0]) return ['fair', s.labels[1]];
+    if (v <= s.good[1]) return ['good', s.labels[2]];
+    if (v <= s.fair[1]) return ['fair', s.labels[3]];
+    return ['poor', s.labels[4]];
+}
+
+// Room values from a state or history object; null where not available.
+// env.ok=false means the BME688 is missing; co2_ppm missing, null, <= 0 or
+// co2_ok=false means no CO₂ reading.
+function envValues(e) {
+    e = e || {};
+    var bme = e.ok !== false, co2 = num(e.co2_ppm);
+    return [bme ? num(e.temp_c) : null, bme ? num(e.humidity) : null,
+            bme ? num(e.pressure_hpa) : null, e.co2_ok === false || !(co2 > 0) ? null : co2];
+}
+
+/* ---------- 24 h history (per browser, plus the hub's history topic) ---------- */
+
+var points = {}, rows = null;   // bucket start (s) -> [v0..v3]; rows = sorted cache
+
+function prune() {
+    var cut = Date.now() / 1000 - DAY - BUCKET;
+    for (var k in points) if (+k < cut) delete points[k];
+    rows = null;
+}
+
+function sortedRows() {
+    if (!rows) {
+        rows = Object.keys(points).map(Number).sort(function (a, b) { return a - b; })
+            .map(function (k) { return [k].concat(points[k]); });
+    }
+    return rows;
+}
+
+function addPoint(ts, vals, overwrite) {
+    if (!vals.some(function (v) { return v !== null; })) return;
+    var k = Math.floor(ts / BUCKET) * BUCKET;
+    if (overwrite || !points[k]) { points[k] = vals; rows = null; }
+}
+
+function loadStore() {
+    try {
+        var o = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+        if (o && o.v === 1) o.p.forEach(function (r) { points[r[0]] = r.slice(1, 5); });
+    } catch (err) { /* private mode or corrupt: start empty */ }
+    prune();
+}
+
+function saveStore() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, p: sortedRows() })); } catch (err) { }
+}
+
+// Time of a state message: the hub's own clock if it sends one (Unix
+// seconds in "ts"), else the arrival time. A retained message without
+// "ts" may be hours old, so it is shown but not charted.
+function stamp(state, retained) {
+    var ts = Number(state.ts);
+    if (ts > 1e12) ts /= 1000;
+    if (ts > 1.6e9) return ts;
+    return retained ? null : Date.now() / 1000;
+}
+
+// <prefix>/history: {"step":300,"end":<unix s>,"temp_c":[..],"humidity":[..],
+// "pressure_hpa":[..],"co2_ppm":[..]}, oldest first, the last sample at "end".
+function mergeHistory(h) {
+    var step = Number(h.step), end = Number(h.end);
+    if (!(step > 0) || !(end > 1.6e9)) return;
+    var byTs = {};
+    SERIES.forEach(function (s, i) {
+        var col = Array.isArray(h[s.key]) ? h[s.key] : [];
+        col.forEach(function (v, j) {
+            var ts = end - (col.length - 1 - j) * step;
+            var vals = byTs[ts] || (byTs[ts] = [null, null, null, null]);
+            var o = {}; o[s.key] = v; if (i < 3) o.ok = true;
+            vals[i] = envValues(o)[i];
+        });
+    });
+    for (var ts in byTs) addPoint(+ts, byTs[ts], false);   // live readings win
+    prune();
+}
+
+/* ---------- tiles ---------- */
+
+function tiles(items) {
+    return items.map(function (t) {
+        return '<div class="' + (t[2] || (t[1] === 'N/A' ? 'na' : '')) + '"><div class="live-k">' + esc(t[0]) +
+            '</div><div class="live-v">' + esc(t[1]) + '</div>' +
+            (t[3] !== undefined ? '<div class="live-lvl">' + esc(t[3]) + '</div>' : '') + '</div>';
+    }).join('');
+}
+
+function renderEnv() {
+    document.getElementById('env').innerHTML = tiles(SERIES.map(function (s, i) {
+        var v = latest[i], lv = level(i, v);
+        return [s.name, fmtVal(i, v), lv ? 'lvl-' + lv[0] : 'na', lv ? lv[1] : 'not available'];
+    }));
+}
+
 function render(state) {
-    var e = state.env, h = state.hub;
-    document.getElementById('env').innerHTML = e.ok ? tiles([
-        ['Temperature', fixed(e.temp_c, 1) + ' °C'],
-        ['Humidity', fixed(e.humidity, 1) + ' %'],
-        ['Pressure', fixed(e.pressure_hpa, 1) + ' hPa']
-    ]) : '<p>No sensor reading.</p>';
+    var h = state.hub || {};
+    latest = envValues(state.env);
+    renderEnv();
     document.getElementById('hub').innerHTML = tiles([
-        ['Chip temperature', fixed(h.chip_temp_c, 1) + ' °C'],
-        ['CPU load', fixed(h.cpu_load_pct, 1) + ' %'],
-        ['Wi-Fi signal', h.rssi + ' dBm'],
-        ['Uptime', duration(h.uptime_s)]
+        ['Chip temperature', num(h.chip_temp_c) === null ? 'N/A' : fixed(h.chip_temp_c, 1) + ' °C'],
+        ['CPU load', num(h.cpu_load_pct) === null ? 'N/A' : fixed(h.cpu_load_pct, 1) + ' %'],
+        ['Wi-Fi signal', num(h.rssi) === null ? 'N/A' : h.rssi + ' dBm'],
+        ['Uptime', num(h.uptime_s) === null ? 'N/A' : duration(h.uptime_s)]
     ]);
-    document.getElementById('nodes').innerHTML = state.nodes.nodes.map(function (n) {
+    var nodes = (state.nodes && state.nodes.nodes) || [];
+    document.getElementById('nodes').innerHTML = nodes.map(function (n) {
         return '<section class="live-card' + (n.online ? '' : ' stale') + '"><h3>🖥️ ' + esc(n.model) +
             (n.online ? '' : ' <small>(offline)</small>') + '</h3><div class="live-grid">' +
             tiles(n.sensors.map(function (s) {
@@ -93,9 +272,201 @@ function render(state) {
     }).join('');
 }
 
+/* ---------- charts (plain SVG, one per room value) ---------- */
+
+var charts = [];
+var fmtTime = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+var fmtDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short' });
+
+function niceStep(raw) {
+    var p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+
+function buildCharts() {
+    var box = document.getElementById('charts');
+    box.innerHTML = SERIES.map(function (s, i) {
+        return '<section class="live-card chart-card">' +
+            '<div class="chart-head"><h3>' + esc(s.name) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
+            '<p class="chart-meta" id="meta' + i + '">&nbsp;</p>' +
+            '<div class="chart" id="chart' + i + '" tabindex="0" role="img" aria-label="' + esc(s.name) + ', last 24 hours">' +
+            '<svg aria-hidden="true"></svg><div class="chart-tip" hidden></div></div></section>';
+    }).join('');
+    SERIES.forEach(function (s, i) {
+        var el = document.getElementById('chart' + i);
+        var c = { i: i, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),
+                  data: [], active: null, x: null, y: null };
+        charts.push(c);
+        el.addEventListener('pointerdown', function (ev) { point(c, ev); });
+        el.addEventListener('pointermove', function (ev) {
+            if (ev.pointerType === 'mouse' || ev.buttons) point(c, ev);
+        });
+        el.addEventListener('pointerleave', function (ev) { if (ev.pointerType === 'mouse') hide(c); });
+        el.addEventListener('focus', function () { if (c.active === null && c.data.length) show(c, c.data.length - 1); });
+        el.addEventListener('blur', function () { hide(c); });
+        el.addEventListener('keydown', function (ev) {
+            if (!c.data.length) return;
+            var j = c.active === null ? c.data.length - 1 : c.active;
+            var stepN = ev.shiftKey ? 10 : 1;
+            if (ev.key === 'ArrowLeft') j = Math.max(0, j - stepN);
+            else if (ev.key === 'ArrowRight') j = Math.min(c.data.length - 1, j + stepN);
+            else if (ev.key === 'Home') j = 0;
+            else if (ev.key === 'End') j = c.data.length - 1;
+            else if (ev.key === 'Escape') { hide(c); return; }
+            else return;
+            ev.preventDefault();
+            show(c, j);
+        });
+    });
+    // Touch: a tap elsewhere on the page closes the open readout
+    document.addEventListener('pointerdown', function (ev) {
+        charts.forEach(function (c) { if (!c.el.contains(ev.target)) hide(c); });
+    });
+    if (window.ResizeObserver) {
+        var ro = new ResizeObserver(function () { drawCharts(); });
+        charts.forEach(function (c) { ro.observe(c.el); });
+    } else {
+        window.addEventListener('resize', drawCharts);
+    }
+}
+
+function drawCharts() { charts.forEach(draw); }
+
+function draw(c) {
+    var s = SERIES[c.i], W = c.el.clientWidth, H = c.el.clientHeight;
+    if (!W || !H) return;
+    var now = Date.now() / 1000, x0 = now - DAY;
+    var L = 40, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+    c.data = sortedRows().filter(function (r) { return r[0] >= x0 && r[c.i + 1] !== null; })
+        .map(function (r) { return [r[0], r[c.i + 1]]; });
+
+    // Header: current value with its level, and 24 h min/max
+    var nowEl = document.getElementById('now' + c.i), lv = level(c.i, latest[c.i]);
+    nowEl.textContent = fmtVal(c.i, latest[c.i]);
+    nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : 'na');
+    var meta = s.bandText;
+    if (c.data.length) {
+        var vs = c.data.map(function (d) { return d[1]; });
+        meta = 'min ' + fixed(Math.min.apply(null, vs), s.dec) + ' · max ' + fixed(Math.max.apply(null, vs), s.dec) +
+            ' ' + s.unit + ' · ' + s.bandText;
+    }
+    document.getElementById('meta' + c.i).textContent = meta;
+
+    // Y domain from the data, padded, with a minimum span so noise stays flat
+    var lo, hi;
+    if (c.data.length) {
+        lo = Math.min.apply(null, vs); hi = Math.max.apply(null, vs);
+    } else {
+        lo = s.empty[0]; hi = s.empty[1];
+    }
+    if (hi - lo < s.minSpan) { var mid = (hi + lo) / 2; lo = mid - s.minSpan / 2; hi = mid + s.minSpan / 2; }
+    var st = +niceStep((hi - lo) / 3).toPrecision(3);
+    lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+    if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
+    var X = function (t) { return L + (t - x0) / DAY * pw; };
+    var Y = function (v) { return T + (1 - (v - lo) / (hi - lo)) * ph; };
+    c.x = X; c.y = Y;
+
+    var out = [];
+    // comfortable band, clipped to the plot
+    var b0 = Math.max(lo, s.good[0]), b1 = Math.min(hi, s.good[1]);
+    if (b1 > b0) out.push('<rect class="c-band" x="' + L + '" width="' + pw + '" y="' + Y(b1) + '" height="' + (Y(b0) - Y(b1)) + '"/>');
+    // horizontal grid + y labels
+    var dec = (String(st).split('.')[1] || '').length;
+    for (var v = lo; v <= hi + st / 2; v += st) {
+        out.push('<line class="c-grid" x1="' + L + '" x2="' + (L + pw) + '" y1="' + Y(v) + '" y2="' + Y(v) + '"/>');
+        out.push('<text class="c-label" x="' + (L - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + fixed(v, dec) + '</text>');
+    }
+    // x ticks every 6 h on local time; midnight shows the weekday
+    var d = new Date(x0 * 1000); d.setMinutes(0, 0, 0);
+    do { d.setHours(d.getHours() + 1); } while (d.getHours() % 6);
+    for (; d.getTime() / 1000 <= now; d.setHours(d.getHours() + 6)) {
+        var tx = X(d.getTime() / 1000), hr = d.getHours();
+        out.push('<line class="c-axis" x1="' + tx + '" x2="' + tx + '" y1="' + (T + ph) + '" y2="' + (T + ph + 4) + '"/>');
+        out.push('<text class="c-label" x="' + tx + '" y="' + (H - 4) + '" text-anchor="middle">' +
+            (hr === 0 ? fmtDay.format(d) : (hr < 10 ? '0' : '') + hr + ':00') + '</text>');
+    }
+    out.push('<line class="c-axis" x1="' + L + '" x2="' + (L + pw) + '" y1="' + (T + ph) + '" y2="' + (T + ph) + '"/>');
+
+    if (c.data.length) {
+        // line, broken where readings are missing
+        var path = '', prev = null;
+        c.data.forEach(function (p) {
+            path += (prev === null || p[0] - prev > GAP ? 'M' : 'L') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1);
+            prev = p[0];
+        });
+        out.push('<path class="c-line" d="' + path + '"/>');
+        // isolated points (no neighbour within GAP) would be invisible as a path
+        c.data.forEach(function (p, j) {
+            var a = c.data[j - 1], z = c.data[j + 1];
+            if ((!a || p[0] - a[0] > GAP) && (!z || z[0] - p[0] > GAP) && j !== c.data.length - 1)
+                out.push('<circle class="c-dot" r="2.5" cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '"/>');
+        });
+        var last = c.data[c.data.length - 1];
+        out.push('<circle class="c-dot" r="4" cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '"/>');
+    } else {
+        out.push('<text class="c-empty" x="' + (L + pw / 2) + '" y="' + (T + ph / 2 + 4) + '" text-anchor="middle">' +
+            (s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : 'Collecting readings…') + '</text>');
+    }
+    out.push('<g class="c-hover" style="display:none"><line class="c-cross" y1="' + T + '" y2="' + (T + ph) + '"/>' +
+        '<circle class="c-dot" r="5"/></g>');
+    c.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    c.svg.innerHTML = out.join('');
+    c.el.setAttribute('aria-label', s.name + ', last 24 hours: ' + meta + '. Use the arrow keys to read values.');
+
+    // keep an open readout on the same reading after a redraw
+    if (c.active !== null && c.activeTs !== undefined) {
+        var k = nearest(c, c.activeTs);
+        if (k !== null) show(c, k); else hide(c);
+    }
+}
+
+function nearest(c, t) {
+    var a = c.data, lo = 0, hi = a.length - 1;
+    if (!a.length) return null;
+    while (hi - lo > 1) { var m = (lo + hi) >> 1; if (a[m][0] < t) lo = m; else hi = m; }
+    return Math.abs(a[lo][0] - t) <= Math.abs(a[hi][0] - t) ? lo : hi;
+}
+
+function point(c, ev) {
+    if (!c.data.length || !c.x) return;
+    var r = c.el.getBoundingClientRect(), W = c.el.clientWidth, L = 40, R = 8;
+    var t = Date.now() / 1000 - DAY + (ev.clientX - r.left - L) / (W - L - R) * DAY;
+    show(c, nearest(c, t));
+}
+
+function show(c, j) {
+    var p = c.data[j], s = SERIES[c.i];
+    if (!p) return;
+    c.active = j; c.activeTs = p[0];
+    var x = c.x(p[0]), y = c.y(p[1]);
+    var g = c.svg.querySelector('.c-hover');
+    g.style.display = '';
+    g.querySelector('line').setAttribute('x1', x); g.querySelector('line').setAttribute('x2', x);
+    g.querySelector('circle').setAttribute('cx', x); g.querySelector('circle').setAttribute('cy', y);
+    c.tip.innerHTML = '';
+    var b = document.createElement('b');
+    b.textContent = fixed(p[1], s.dec) + ' ' + s.unit;
+    c.tip.appendChild(b);
+    c.tip.appendChild(document.createTextNode(fmtTime.format(new Date(p[0] * 1000))));
+    c.tip.hidden = false;
+    var tw = c.tip.offsetWidth, W = c.el.clientWidth;
+    // beside the crosshair, flipped to the left near the right edge
+    c.tip.style.left = (x + 12 + tw <= W ? x + 12 : Math.max(0, x - 12 - tw)) + 'px';
+}
+
+function hide(c) {
+    c.active = null; c.activeTs = undefined;
+    c.tip.hidden = true;
+    var g = c.svg.querySelector('.c-hover');
+    if (g) g.style.display = 'none';
+}
+
+/* ---------- connection status ---------- */
+
 function showStatus() {
     var dot = document.getElementById('dot'), st = document.getElementById('status');
-    var age = lastMsg ? Math.round((Date.now() - lastMsg) / 1000) : null;
+    var age = lastMsg ? Math.max(0, Math.round((Date.now() - lastMsg) / 1000)) : null;
     document.getElementById('cards').className = hubOnline === false ? 'stale' : '';
     if (hubOnline === false) {
         dot.className = 'live-dot off';
@@ -105,22 +476,38 @@ function showStatus() {
         st.textContent = 'Live · updated ' + (age < 2 ? 'just now' : age + ' s ago');
     } else if (age !== null) {
         dot.className = 'live-dot off';
-        st.textContent = 'No update for ' + age + ' s';
+        st.textContent = 'No update for ' + (age < 120 ? age + ' s' : duration(age));
     }
 }
+
+/* ---------- start ---------- */
+
+loadStore();
+render({});
+buildCharts();
+drawCharts();
 
 var client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 5000 });
 client.on('connect', function () {
     document.getElementById('status').textContent = 'Connected, waiting for data…';
-    client.subscribe([PREFIX + '/state', PREFIX + '/status']);
+    client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history']);
 });
-client.on('message', function (topic, payload) {
+client.on('message', function (topic, payload, packet) {
     if (topic === PREFIX + '/status') {
         hubOnline = payload.toString() === 'online';
     } else {
         try {
-            render(JSON.parse(payload.toString()));
-            lastMsg = Date.now();
+            var msg = JSON.parse(payload.toString());
+            if (topic === PREFIX + '/history') {
+                mergeHistory(msg);
+            } else {
+                render(msg);
+                var ts = stamp(msg, packet && packet.retain);
+                if (ts !== null) addPoint(ts, latest, true);
+                lastMsg = ts !== null ? ts * 1000 : Date.now();
+            }
+            prune();
+            drawCharts();
         } catch (err) {
             console.error('Bad message', err);
         }
@@ -131,6 +518,9 @@ client.on('error', function () {
     document.getElementById('status').textContent = 'Cannot reach the broker.';
 });
 setInterval(showStatus, 1000);
+setInterval(function () { prune(); drawCharts(); saveStore(); }, 60000);
+document.addEventListener('visibilitychange', function () { if (document.hidden) saveStore(); });
+window.addEventListener('pagehide', saveStore);
 </script>
 
 {% endblock %}

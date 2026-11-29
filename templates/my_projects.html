@@ -18,7 +18,7 @@
         <h3>{{ p.title }}</h3>
         <p>{{ p.summary }}</p>
         <p class="muted" style="font-size:.88rem; margin-bottom:.3rem;">
-            {% if p.language %}{{ p.language }} · {% endif %}updated {{ p.updated }}{% if p.stars %} · ★ {{ p.stars }}{% endif %}
+            {% if p.fork %}fork · {% endif %}{% if p.language %}{{ p.language }} · {% endif %}updated {{ p.updated }}{% if p.stars %} · ★ {{ p.stars }}{% endif %}
         </p>
         <a href="{{ p.url }}" target="_blank"><i class="fab fa-github"></i> {{ p.repo }}</a>
     </div>
