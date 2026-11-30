@@ -110,7 +110,7 @@ var PREFIX = 'bbzorba/home-hub/v1';
 // sea-level pressure at Munich's ~520 m; the ranges are set for that.
 var SERIES = [
     { key: 'temp_c', name: 'Temperature', unit: '°C', dec: 1, minSpan: 2,
-      good: [20, 25], fair: [18, 27], empty: [18, 27], bandText: 'comfortable 20–25 °C',
+      good: [21, 25], fair: [18, 27], empty: [18, 27], bandText: 'comfortable 21–25 °C',
       labels: ['Cold', 'Cool', 'Comfortable', 'Warm', 'Hot'] },
     { key: 'humidity', name: 'Humidity', unit: '%', dec: 1, minSpan: 6,
       good: [40, 50], fair: [30, 60], empty: [30, 60], bandText: 'comfortable 40–50 %',
@@ -119,13 +119,15 @@ var SERIES = [
       good: [940, 975], fair: [925, 990], empty: [940, 975], bandText: 'normal 940–975 hPa',
       labels: ['Very low', 'Low', 'Normal', 'High', 'Very high'] },
     { key: 'co2_ppm', name: 'CO₂ level', unit: 'ppm', dec: 0, minSpan: 150,
-      good: [0, 800], fair: [0, 1200], empty: [400, 1200], bandText: 'fresh air below 800 ppm',
+      good: [0, 800], fair: [0, 1200], empty: [400, 1000], bandText: 'fresh air below 800 ppm',
       labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] }
 ];
 
 var DAY = 86400;          // chart window, seconds
 var BUCKET = 60;          // one stored point per minute
-var GAP = 15 * 60;        // break the line where readings are missing longer
+// Break the line only where there were no readings at all: longer than one
+// empty 5-minute history slot (the hub was unplugged or had no sensor).
+var GAP = 7 * 60;
 var STORE_KEY = 'livelab.history.v1';
 
 var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; });
@@ -171,26 +173,50 @@ function envValues(e) {
 
 /* ---------- 24 h history (per browser, plus the hub's history topic) ---------- */
 
-var points = {}, rows = null;   // bucket start (s) -> [v0..v3]; rows = sorted cache
+// points: what this browser received live, one per minute (saved in
+// localStorage). hist: the hub's 5-minute averages from <prefix>/history
+// (not saved; the broker keeps the latest copy). The charts use the live
+// points where this browser has them and the hub's averages everywhere else,
+// so time the page was closed is filled in.
+var points = {}, hist = {}, histStep = 300, rows = null;  // slot start (s) -> [v0..v3]
 
 function prune() {
-    var cut = Date.now() / 1000 - DAY - BUCKET;
+    var cut = Date.now() / 1000 - DAY - histStep;
     for (var k in points) if (+k < cut) delete points[k];
+    for (var h in hist) if (+h < cut) delete hist[h];
     rows = null;
+}
+
+function liveRows() {
+    return Object.keys(points).map(Number).sort(function (a, b) { return a - b; })
+        .map(function (k) { return [k].concat(points[k]); });
+}
+
+// true if a live point (sorted keys) lies in [from, to)
+function hasLive(keys, from, to) {
+    var lo = 0, hi = keys.length;
+    while (lo < hi) { var m = (lo + hi) >> 1; if (keys[m] < from) lo = m + 1; else hi = m; }
+    return lo < keys.length && keys[lo] < to;
 }
 
 function sortedRows() {
     if (!rows) {
-        rows = Object.keys(points).map(Number).sort(function (a, b) { return a - b; })
-            .map(function (k) { return [k].concat(points[k]); });
+        var live = liveRows(), keys = live.map(function (r) { return r[0]; });
+        rows = live;
+        for (var h in hist) {
+            var b = +h;
+            // an average over [b, b + step) is plotted at the middle of its slot
+            if (!hasLive(keys, b, b + histStep)) rows.push([b + histStep / 2].concat(hist[h]));
+        }
+        rows.sort(function (a, b) { return a[0] - b[0]; });
     }
     return rows;
 }
 
-function addPoint(ts, vals, overwrite) {
+function addPoint(ts, vals) {
     if (!vals.some(function (v) { return v !== null; })) return;
-    var k = Math.floor(ts / BUCKET) * BUCKET;
-    if (overwrite || !points[k]) { points[k] = vals; rows = null; }
+    points[Math.floor(ts / BUCKET) * BUCKET] = vals;
+    rows = null;
 }
 
 function loadStore() {
@@ -202,7 +228,7 @@ function loadStore() {
 }
 
 function saveStore() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, p: sortedRows() })); } catch (err) { }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, p: liveRows() })); } catch (err) { }
 }
 
 // Time of a state message: the hub's own clock if it sends one (Unix
@@ -216,21 +242,24 @@ function stamp(state, retained) {
 }
 
 // <prefix>/history: {"step":300,"end":<unix s>,"temp_c":[..],"humidity":[..],
-// "pressure_hpa":[..],"co2_ppm":[..]}, oldest first, the last sample at "end".
-function mergeHistory(h) {
+// "pressure_hpa":[..],"co2_ppm":[..]}, oldest first; each value is the
+// average of one step-long slot, the newest slot starting at "end"; null
+// where the hub took no reading. Each message replaces the previous one.
+function setHistory(h) {
     var step = Number(h.step), end = Number(h.end);
     if (!(step > 0) || !(end > 1.6e9)) return;
-    var byTs = {};
+    var next = {};
     SERIES.forEach(function (s, i) {
         var col = Array.isArray(h[s.key]) ? h[s.key] : [];
         col.forEach(function (v, j) {
-            var ts = end - (col.length - 1 - j) * step;
-            var vals = byTs[ts] || (byTs[ts] = [null, null, null, null]);
+            var b = end - (col.length - 1 - j) * step;
             var o = {}; o[s.key] = v; if (i < 3) o.ok = true;
-            vals[i] = envValues(o)[i];
+            var val = envValues(o)[i];
+            if (val === null) return;
+            (next[b] || (next[b] = [null, null, null, null]))[i] = val;
         });
     });
-    for (var ts in byTs) addPoint(+ts, byTs[ts], false);   // live readings win
+    hist = next; histStep = step;
     prune();
 }
 
@@ -494,17 +523,21 @@ client.on('connect', function () {
 });
 client.on('message', function (topic, payload, packet) {
     if (topic === PREFIX + '/status') {
-        hubOnline = payload.toString() === 'online';
+        // After a restart the broker can deliver the old connection's last
+        // will ("offline") after the new "online". Readings from the last
+        // 30 s prove the hub is up, so they outrank that message.
+        hubOnline = payload.toString() === 'online' || (lastMsg > 0 && Date.now() - lastMsg < 30000);
     } else {
         try {
             var msg = JSON.parse(payload.toString());
             if (topic === PREFIX + '/history') {
-                mergeHistory(msg);
+                setHistory(msg);
             } else {
                 render(msg);
                 var ts = stamp(msg, packet && packet.retain);
-                if (ts !== null) addPoint(ts, latest, true);
+                if (ts !== null) addPoint(ts, latest);
                 lastMsg = ts !== null ? ts * 1000 : Date.now();
+                if (Date.now() - lastMsg < 30000) hubOnline = true;
             }
             prune();
             drawCharts();

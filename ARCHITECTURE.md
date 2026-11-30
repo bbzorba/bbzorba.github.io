@@ -158,13 +158,18 @@ At a 5-minute step that is 288 values per series, about 6 KB.
 
 The site has no server or database, so the charts combine two sources:
 
-1. **This browser.** Every live reading is stored as one point per minute
-   in `localStorage` for 24 h. A visitor who comes back sees what their
-   browser collected while the page was open, and nothing from the time
-   it was closed.
-2. **The hub's `history` topic.** When the hub publishes it, every visitor
-   gets the full 24 h at once. The page merges it with its own points;
-   where both have a value for the same minute, the live reading wins.
+1. **The hub's `history` topic** (firmware 1.2.6 and later): 5-minute
+   averages for the last 24 h, retained, so every visitor gets the whole
+   day at once. The hub keeps it across restarts by reading its own
+   retained copy back after connecting.
+2. **This browser's live readings**: one point per minute, kept in
+   `localStorage` for 24 h.
+
+For each 5-minute slot the chart uses the live points if this browser has
+any there, otherwise the hub's average, plotted at the middle of the
+slot. The line breaks only where a slot has no reading at all, i.e. the
+hub was unplugged or the sensor missing; a gap of a few minutes in one
+browser's data is filled from the history.
 
 Value colours (green, yellow, red) and the comfortable bands are set in
 `SERIES` at the top of the script in `templates/live.html`. Pressure is
@@ -203,6 +208,11 @@ link in it is clicked. A hidden `_honey` field filters simple spam bots.
 - **The 24 h charts are only complete with the hub's help.** Without the
   `history` topic each browser only charts what it saw while the page was
   open; without `ts` in `state`, readings are stamped with the arrival time.
+- **A restart can leave a stale `offline` on the status topic.** The
+  broker fires the old connection's last will about 90 s after it died,
+  which can be after the new connection's `online`. The page therefore
+  counts the hub as online whenever it received readings in the last 30 s,
+  whatever the status topic says.
 - **Live data depends on the public broker.** The topic prefix must match
   the hub's `CONFIG_APP_MQTT_TOPIC_PREFIX`; anyone who knows it could
   publish fake values (a private broker with a read-only user fixes that).
