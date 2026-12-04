@@ -2,6 +2,7 @@
 {% set title = "Live Lab" %}
 {% block csp_script %} https://unpkg.com{% endblock %}
 {% block csp_connect %} wss://broker.hivemq.com:8884{% endblock %}
+{% block csp_worker %} blob:{% endblock %}
 {% block content %}
 
 <p class="kicker">Live Lab</p>
