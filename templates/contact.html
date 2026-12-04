@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set title = "Contact" %}
+{% block csp_connect %} https://formsubmit.co{% endblock %}
 {% block content %}
 <p class="kicker">Contact</p>
 <h1>Let's talk 📬</h1>
@@ -30,9 +31,9 @@
             <i class="fas fa-map-marker-alt"></i> Munich, Germany
         </p>
         <p style="font-size: 1.8rem;">
-            <a href="https://www.linkedin.com/in/bbzorba/" title="LinkedIn" target="_blank"><i class="fab fa-linkedin"></i></a>&nbsp;
-            <a href="https://github.com/bbzorba" title="GitHub" target="_blank"><i class="fab fa-github"></i></a>&nbsp;
-            <a href="https://www.instagram.com/bbzorba/" title="Instagram" target="_blank"><i class="fab fa-instagram"></i></a>
+            <a href="https://www.linkedin.com/in/bbzorba/" title="LinkedIn" target="_blank" rel="noopener noreferrer"><i class="fab fa-linkedin"></i></a>&nbsp;
+            <a href="https://github.com/bbzorba" title="GitHub" target="_blank" rel="noopener noreferrer"><i class="fab fa-github"></i></a>&nbsp;
+            <a href="https://www.instagram.com/bbzorba/" title="Instagram" target="_blank" rel="noopener noreferrer"><i class="fab fa-instagram"></i></a>
         </p>
         <iframe
             title="Munich, Germany"
@@ -43,49 +44,5 @@
     </section>
 </div>
 
-<script>
-(function () {
-    var form = document.getElementById('contact-form');
-    var notice = document.getElementById('form-notice');
-    var button = document.getElementById('send');
-
-    function show(kind, html) {
-        notice.className = 'notice ' + kind;
-        notice.innerHTML = html;
-    }
-
-    form.addEventListener('submit', function (e) {
-        e.preventDefault();
-        var field = function (n) { return form.elements.namedItem(n).value; };
-        var data = {
-            name: field('name'),
-            email: field('email'),
-            message: field('message'),
-            _honey: field('_honey'),
-            _subject: 'Website message from ' + field('name'),
-            _replyto: field('email')
-        };
-        button.disabled = true;
-        button.textContent = 'Sending…';
-
-        fetch('https://formsubmit.co/ajax/bbzorba@hotmail.com', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify(data)
-        }).then(function (r) { return r.json(); }).then(function (res) {
-            if (String(res.success) !== 'true') { throw new Error(res.message || 'not sent'); }
-            show('ok', 'Thank you! Your message has been sent.');
-            form.reset();
-        }).catch(function () {
-            var mail = 'mailto:bbzorba@hotmail.com?subject=' + encodeURIComponent(data._subject) +
-                '&body=' + encodeURIComponent(data.message + '\n\n' + data.name + ' <' + data.email + '>');
-            show('err', 'Sorry, the message could not be sent right now. ' +
-                '<a href="' + mail + '">Send it with your mail app instead</a>.');
-        }).finally(function () {
-            button.disabled = false;
-            button.textContent = 'Send message';
-        });
-    });
-})();
-</script>
+<script src="/static/contact.js?v={{ build_id }}"></script>
 {% endblock %}

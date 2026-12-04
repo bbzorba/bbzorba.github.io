@@ -58,9 +58,9 @@
 <h2>📖 Publications</h2>
 <div class="card">
     <ul>
-        <li><a href="{{ cv.Publications.thesis.link }}" target="_blank">{{ cv.Publications.thesis.title }}</a></li>
+        <li><a href="{{ cv.Publications.thesis.link }}" target="_blank" rel="noopener noreferrer">{{ cv.Publications.thesis.title }}</a></li>
         {% for p in cv.Publications["items"] %}
-        <li><a href="{{ p.link }}" target="_blank">{{ p.title }}</a><br><span class="muted">{{ p.venue }} ({{ p.year }})</span></li>
+        <li><a href="{{ p.link }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a><br><span class="muted">{{ p.venue }} ({{ p.year }})</span></li>
         {% endfor %}
     </ul>
 </div>
