@@ -17,10 +17,14 @@
 <div id="cards">
     <div class="live-top">
         <section class="live-card">
-            <h3>🌡️ Room (BME688 &amp; SCD40)</h3>
+            <h3>🌡️ Bedroom (BME688 &amp; SCD40)</h3>
             <div class="live-grid live-grid-2" id="env"></div>
         </section>
         <section class="live-card">
+            <h3>🛋️ Living room (light sensor)</h3>
+            <div class="live-grid live-grid-2" id="living"></div>
+        </section>
+        <section class="live-card live-wide">
             <h3>📶 Hub (ESP32-C6)</h3>
             <div class="live-grid live-grid-2" id="hub"></div>
         </section>
@@ -28,7 +32,7 @@
 
     <div class="charts-head">
         <h2>Last 24 hours</h2>
-        <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: comfortable range.</p>
+        <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: comfortable range (where one applies).</p>
     </div>
     <div class="charts" id="charts"></div>
 
@@ -50,6 +54,8 @@
 .live-top { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
 .live-grid-2 { grid-template-columns: 1fr 1fr; gap: 16px 14px; }
+.live-wide { grid-column: 1 / -1; }
+.live-wide .live-grid-2 { grid-template-columns: repeat(4, 1fr); }
 .live-k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .live-v { font: 600 1.45rem var(--font-head); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .live-lvl { color: var(--muted); font-size: 0.8rem; display: flex; align-items: center; gap: 6px; min-height: 1.2em; }
@@ -91,6 +97,7 @@
 
 @media (max-width: 820px) {
     .live-top, .charts { grid-template-columns: 1fr; }
+    .live-wide .live-grid-2 { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 520px) {
     .live-card { padding: 16px; margin: 12px 0; }

@@ -19,8 +19,12 @@ var SERIES = [
       labels: ['Very low', 'Low', 'Normal', 'High', 'Very high'] },
     { key: 'co2_ppm', name: 'CO₂ level', unit: 'ppm', dec: 0, minSpan: 150,
       good: [0, 800], fair: [0, 1200], empty: [400, 1000], bandText: 'fresh air below 800 ppm',
-      labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] }
+      labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] },
+    // Living room light: no comfort band or rating, just the value
+    { key: 'lux', name: 'Light (living room)', unit: 'lx', dec: 0, minSpan: 20, plain: true,
+      empty: [0, 100], bandText: 'living room light' }
 ];
+var NS = SERIES.length;
 
 var DAY = 86400;          // chart window, seconds
 var BUCKET = 60;          // one stored point per minute
@@ -29,7 +33,7 @@ var BUCKET = 60;          // one stored point per minute
 var GAP = 7 * 60;
 var STORE_KEY = 'livelab.history.v1';
 
-var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; });
+var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; }), living = { online: false, age_s: null };
 
 function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
@@ -44,7 +48,7 @@ function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
 // Everything from MQTT is untrusted (anyone can publish to a public broker):
 // check types and plausible ranges, drop unknown fields, log what is rejected.
 var MAX_PAYLOAD = 65536;
-var PLAUSIBLE = [[-40, 125], [0, 100], [300, 1100], [0, 40000]];  // same order as SERIES
+var PLAUSIBLE = [[-40, 125], [0, 100], [300, 1100], [0, 40000], [0, 100000]];  // same order as SERIES
 
 function warn(what, detail) { console.warn('[live] rejected ' + what, detail === undefined ? '' : detail); }
 
@@ -67,6 +71,15 @@ function cleanState(m) {
             temp_c: m.env.temp_c, humidity: m.env.humidity,
             pressure_hpa: m.env.pressure_hpa, co2_ppm: m.env.co2_ppm
         };
+    }
+    if (isObj(m.living_room)) {
+        var lr = m.living_room;
+        if (typeof lr.online !== 'boolean') warn('living_room.online', lr.online);
+        out.living_room = {
+            online: lr.online === true, lux: ranged(lr.lux, 0, 100000), age_s: ranged(lr.age_s, 0, 1e7)
+        };
+        if (lr.lux !== undefined && lr.lux !== null && out.living_room.lux === null) warn('living_room.lux', lr.lux);
+        if (lr.age_s !== undefined && lr.age_s !== null && out.living_room.age_s === null) warn('living_room.age_s', lr.age_s);
     }
     if (isObj(m.hub)) {
         var h = m.hub;
@@ -99,7 +112,7 @@ function fmtVal(i, v) { return v === null ? 'N/A' : fixed(v, SERIES[i].dec) + ' 
 // 'good' | 'fair' | 'poor' and a word for the tile, or null if no value
 function level(i, v) {
     var s = SERIES[i];
-    if (v === null) return null;
+    if (v === null || s.plain) return null;
     if (v < s.fair[0]) return ['poor', s.labels[0]];
     if (v < s.good[0]) return ['fair', s.labels[1]];
     if (v <= s.good[1]) return ['good', s.labels[2]];
@@ -110,11 +123,12 @@ function level(i, v) {
 // Room values from a state or history object; null where not available.
 // env.ok=false means the BME688 is missing; co2_ppm missing, null, <= 0 or
 // co2_ok=false means no CO₂ reading.
-function envValues(e) {
+function envValues(e, lux) {
     e = e || {};
     var P = PLAUSIBLE, bme = e.ok !== false, co2 = ranged(e.co2_ppm, P[3][0], P[3][1]);
     return [bme ? ranged(e.temp_c, P[0][0], P[0][1]) : null, bme ? ranged(e.humidity, P[1][0], P[1][1]) : null,
-            bme ? ranged(e.pressure_hpa, P[2][0], P[2][1]) : null, e.co2_ok === false || !(co2 > 0) ? null : co2];
+            bme ? ranged(e.pressure_hpa, P[2][0], P[2][1]) : null, e.co2_ok === false || !(co2 > 0) ? null : co2,
+            ranged(lux, P[4][0], P[4][1])];
 }
 
 /* ---------- 24 h history (per browser, plus the hub's history topic) ---------- */
@@ -168,7 +182,7 @@ function addPoint(ts, vals) {
 function loadStore() {
     try {
         var o = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-        if (o && o.v === 1) o.p.forEach(function (r) { points[r[0]] = r.slice(1, 5); });
+        if (o && o.v === 1) o.p.forEach(function (r) { points[r[0]] = r.slice(1, 1 + NS).concat([null, null, null, null, null]).slice(0, NS).map(function (v) { return num(v); }); });
     } catch (err) { /* private mode or corrupt: start empty */ }
     prune();
 }
@@ -201,9 +215,9 @@ function setHistory(h) {
         col.forEach(function (v, j) {
             var b = end - (col.length - 1 - j) * step;
             var o = {}; o[s.key] = v; if (i < 3) o.ok = true;
-            var val = envValues(o)[i];
-            if (val === null) return;
-            (next[b] || (next[b] = [null, null, null, null]))[i] = val;
+            var val = i === 4 ? envValues({}, v)[i] : envValues(o)[i];
+            if (val === null) { if (v !== null) warn('history ' + s.key, v); return; }
+            (next[b] || (next[b] = SERIES.map(function () { return null; })))[i] = val;
         });
     });
     hist = next; histStep = step;
@@ -221,7 +235,7 @@ function tiles(items) {
 }
 
 function renderEnv() {
-    document.getElementById('env').innerHTML = tiles(SERIES.map(function (s, i) {
+    document.getElementById('env').innerHTML = tiles(SERIES.slice(0, 4).map(function (s, i) {
         var v = latest[i], lv = level(i, v);
         return [s.name, fmtVal(i, v), lv ? 'lvl-' + lv[0] : 'na', lv ? lv[1] : 'not available'];
     }));
@@ -229,8 +243,15 @@ function renderEnv() {
 
 function render(state) {
     var h = state.hub || {};
-    latest = envValues(state.env);
+    var lr = state.living_room;
+    living = lr ? { online: lr.online, age_s: lr.age_s } : { online: false, age_s: null };
+    latest = envValues(state.env, lr && lr.online ? lr.lux : null);
     renderEnv();
+    document.getElementById('living').innerHTML = tiles([
+        ['Light', latest[4] === null ? 'N/A' : fmtVal(4, latest[4])],
+        ['Status', lr ? (lr.online ? 'Online' : 'Offline') : 'N/A', lr ? (lr.online ? 'lvl-good' : 'lvl-poor') : 'na'],
+        ['Updated', living.age_s === null ? 'N/A' : (living.age_s < 2 ? 'just now' : (living.age_s < 60 ? Math.round(living.age_s) + ' s' : duration(living.age_s)) + ' ago')]
+    ]);
     document.getElementById('hub').innerHTML = tiles([
         ['Chip temperature', num(h.chip_temp_c) === null ? 'N/A' : fixed(h.chip_temp_c, 1) + ' °C'],
         ['CPU load', num(h.cpu_load_pct) === null ? 'N/A' : fixed(h.cpu_load_pct, 1) + ' %'],
@@ -319,7 +340,7 @@ function draw(c) {
     // Header: current value with its level, and 24 h min/max
     var nowEl = document.getElementById('now' + c.i), lv = level(c.i, latest[c.i]);
     nowEl.textContent = fmtVal(c.i, latest[c.i]);
-    nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : 'na');
+    nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : (s.plain && latest[c.i] !== null ? '' : 'na'));
     var meta = s.bandText;
     if (c.data.length) {
         var vs = c.data.map(function (d) { return d[1]; });
@@ -339,13 +360,14 @@ function draw(c) {
     var st = +niceStep((hi - lo) / 3).toPrecision(3);
     lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
     if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
+    if (s.key === 'lux') lo = 0;
     var X = function (t) { return L + (t - x0) / DAY * pw; };
     var Y = function (v) { return T + (1 - (v - lo) / (hi - lo)) * ph; };
     c.x = X; c.y = Y;
 
     var out = [];
     // comfortable band, clipped to the plot
-    var b0 = Math.max(lo, s.good[0]), b1 = Math.min(hi, s.good[1]);
+    var b0 = s.plain ? 0 : Math.max(lo, s.good[0]), b1 = s.plain ? 0 : Math.min(hi, s.good[1]);
     if (b1 > b0) out.push('<rect class="c-band" x="' + L + '" width="' + pw + '" y="' + Y(b1) + '" height="' + (Y(b0) - Y(b1)) + '"/>');
     // horizontal grid + y labels
     var dec = (String(st).split('.')[1] || '').length;
@@ -382,7 +404,7 @@ function draw(c) {
         out.push('<circle class="c-dot" r="4" cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '"/>');
     } else {
         out.push('<text class="c-empty" x="' + (L + pw / 2) + '" y="' + (T + ph / 2 + 4) + '" text-anchor="middle">' +
-            (s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : 'Collecting readings…') + '</text>');
+            (s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? 'No light readings yet' : 'Collecting readings…') + '</text>');
     }
     out.push('<g class="c-hover" style="display:none"><line class="c-cross" y1="' + T + '" y2="' + (T + ph) + '"/>' +
         '<circle class="c-dot" r="5"/></g>');
