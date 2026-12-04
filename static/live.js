@@ -20,11 +20,21 @@ var SERIES = [
     { key: 'co2_ppm', name: 'CO₂ level', unit: 'ppm', dec: 0, minSpan: 150,
       good: [0, 800], fair: [0, 1200], empty: [400, 1000], bandText: 'fresh air below 800 ppm',
       labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] },
-    // Living room light: no comfort band or rating, just the value
+    // Living room light: the chart has no comfort band; the tile rates it for house plants (see LIGHT_LEVELS)
     { key: 'lux', name: 'Light (living room)', unit: 'lx', dec: 0, minSpan: 20, plain: true,
       empty: [0, 100], bandText: 'living room light' }
 ];
 var NS = SERIES.length;
+
+// Plant-friendly ratings for the living-room tiles: [upper bound (exclusive), word, level].
+var LIGHT_LEVELS = [[50, 'Dark', 'poor'], [500, 'Dim', 'fair'], [2000, 'Moderate', 'good'],
+                    [10000, 'Bright', 'good'], [Infinity, 'Very bright', 'fair']];
+var MOIST_LEVELS = [[30, 'Dry', 'poor'], [60, 'OK', 'good'], [Infinity, 'Wet', 'fair']];
+function rate(table, v) {
+    for (var i = 0; i < table.length; i++) if (v < table[i][0]) return table[i];
+    return table[table.length - 1];
+}
+var MAX_SOIL = 8;
 
 var DAY = 86400;          // chart window, seconds
 var BUCKET = 60;          // one stored point per minute
@@ -33,7 +43,7 @@ var BUCKET = 60;          // one stored point per minute
 var GAP = 7 * 60;
 var STORE_KEY = 'livelab.history.v1';
 
-var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; }), living = { online: false, age_s: null };
+var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; }), living = { online: false, age_s: null }, fresh = { env: false, living: false };
 
 function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
@@ -78,6 +88,9 @@ function cleanState(m) {
         out.living_room = {
             online: lr.online === true, lux: ranged(lr.lux, 0, 100000), age_s: ranged(lr.age_s, 0, 1e7)
         };
+        // soil moisture percent per sensor; 0..100, anything else (-1, 255) = no reading
+        out.living_room.moisture = Array.isArray(lr.moisture)
+            ? lr.moisture.slice(0, MAX_SOIL).map(function (x) { return ranged(x, 0, 100); }) : [];
         if (lr.lux !== undefined && lr.lux !== null && out.living_room.lux === null) warn('living_room.lux', lr.lux);
         if (lr.age_s !== undefined && lr.age_s !== null && out.living_room.age_s === null) warn('living_room.age_s', lr.age_s);
     }
@@ -247,11 +260,19 @@ function render(state) {
     living = lr ? { online: lr.online, age_s: lr.age_s } : { online: false, age_s: null };
     latest = envValues(state.env, lr && lr.online ? lr.lux : null);
     renderEnv();
-    document.getElementById('living').innerHTML = tiles([
-        ['Light', latest[4] === null ? 'N/A' : fmtVal(4, latest[4])],
-        ['Status', lr ? (lr.online ? 'Online' : 'Offline') : 'N/A', lr ? (lr.online ? 'lvl-good' : 'lvl-poor') : 'na'],
-        ['Updated', living.age_s === null ? 'N/A' : (living.age_s < 2 ? 'just now' : (living.age_s < 60 ? Math.round(living.age_s) + ' s' : duration(living.age_s)) + ' ago')]
-    ]);
+    var rows = [];
+    var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
+    rows.push(['Light', lx === null ? 'N/A' : fmtVal(4, lx), lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']);
+    var soil = lr && lr.online && lr.moisture ? lr.moisture : [];
+    if (!soil.length) soil = [null];
+    soil.forEach(function (m, i) {
+        var mt = m === null ? null : rate(MOIST_LEVELS, m);
+        rows.push([soil.length > 1 ? 'Soil moisture ' + (i + 1) : 'Soil moisture', m === null ? 'N/A' : fixed(m, 0) + ' %',
+                   mt ? 'lvl-' + mt[2] : 'na', mt ? mt[1] : 'not available']);
+    });
+    document.getElementById('living').innerHTML = tiles(rows);
+    fresh.env = !!(state.env && state.env.ok !== false);
+    fresh.living = !!(lr && lr.online);
     document.getElementById('hub').innerHTML = tiles([
         ['Chip temperature', num(h.chip_temp_c) === null ? 'N/A' : fixed(h.chip_temp_c, 1) + ' °C'],
         ['CPU load', num(h.cpu_load_pct) === null ? 'N/A' : fixed(h.cpu_load_pct, 1) + ' %'],
@@ -462,10 +483,21 @@ function hide(c) {
 
 /* ---------- connection status ---------- */
 
+function setBadge(id, on) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.className = 'live-badge ' + (on ? 'on' : 'off');
+    el.textContent = on ? 'Online' : 'Offline';
+}
+
 function showStatus() {
     var dot = document.getElementById('dot'), st = document.getElementById('status');
     var age = lastMsg ? Math.max(0, Math.round((Date.now() - lastMsg) / 1000)) : null;
     document.getElementById('cards').className = hubOnline === false ? 'stale' : '';
+    var live = hubOnline !== false && age !== null && age < 30;
+    setBadge('badge-env', live && fresh.env);
+    setBadge('badge-living', live && fresh.living);
+    setBadge('badge-hub', live);
     if (hubOnline === false) {
         dot.className = 'live-dot off';
         st.textContent = 'Hub is offline. Showing its last readings.';

@@ -18,15 +18,15 @@
 <div id="cards">
     <div class="live-top">
         <section class="live-card">
-            <h3>🌡️ Bedroom (BME688 &amp; SCD40)</h3>
+            <h3>🌡️ Bedroom <span id="badge-env" class="live-badge off">Offline</span></h3>
             <div class="live-grid live-grid-2" id="env"></div>
         </section>
         <section class="live-card">
-            <h3>🛋️ Living room (light sensor)</h3>
+            <h3>🛋️ Living room <span id="badge-living" class="live-badge off">Offline</span></h3>
             <div class="live-grid live-grid-2" id="living"></div>
         </section>
         <section class="live-card live-wide">
-            <h3>📶 Hub (ESP32-C6)</h3>
+            <h3>📶 Hub <span id="badge-hub" class="live-badge off">Offline</span></h3>
             <div class="live-grid live-grid-2" id="hub"></div>
         </section>
     </div>
@@ -67,6 +67,9 @@
 .lvl-good .live-lvl::before { display: block; background: var(--ok); }
 .lvl-fair .live-lvl::before { display: block; background: var(--warn); }
 .lvl-poor .live-lvl::before { display: block; background: var(--bad); }
+.live-badge { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font: 600 0.72rem var(--font); letter-spacing: 0.03em; border: 1px solid currentColor; }
+.live-badge.on { color: var(--ok); }
+.live-badge.off { color: var(--muted); }
 .na .live-v, .na.chart-now { color: var(--muted); }
 .stale .live-v, .stale .chart-now { color: var(--muted) !important; }
 
