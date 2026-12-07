@@ -22,7 +22,11 @@ var SERIES = [
       labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] },
     // Living room light: the chart has no comfort band; the tile rates it for house plants (see LIGHT_LEVELS)
     { key: 'lux', name: 'Light (living room)', unit: 'lx', dec: 0, minSpan: 20, plain: true,
-      empty: [0, 100], bandText: 'living room light' }
+      empty: [0, 100], bandText: 'living room light' },
+    // Living room soil moisture (first HW390 sensor); same ratings as MOIST_LEVELS
+    { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10,
+      good: [30, 60], fair: [30, 100], empty: [0, 100], bandText: 'OK for most house plants 30–60 %',
+      labels: ['Dry', 'Dry', 'OK', 'Wet', 'Wet'] }
 ];
 var NS = SERIES.length;
 
@@ -58,7 +62,7 @@ function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
 // Everything from MQTT is untrusted (anyone can publish to a public broker):
 // check types and plausible ranges, drop unknown fields, log what is rejected.
 var MAX_PAYLOAD = 65536;
-var PLAUSIBLE = [[-40, 125], [0, 100], [300, 1100], [0, 40000], [0, 100000]];  // same order as SERIES
+var PLAUSIBLE = [[-40, 125], [0, 100], [300, 1100], [0, 40000], [0, 100000], [0, 100]];  // same order as SERIES
 
 function warn(what, detail) { console.warn('[live] rejected ' + what, detail === undefined ? '' : detail); }
 
@@ -136,12 +140,12 @@ function level(i, v) {
 // Room values from a state or history object; null where not available.
 // env.ok=false means the BME688 is missing; co2_ppm missing, null, <= 0 or
 // co2_ok=false means no CO₂ reading.
-function envValues(e, lux) {
+function envValues(e, lux, soil) {
     e = e || {};
     var P = PLAUSIBLE, bme = e.ok !== false, co2 = ranged(e.co2_ppm, P[3][0], P[3][1]);
     return [bme ? ranged(e.temp_c, P[0][0], P[0][1]) : null, bme ? ranged(e.humidity, P[1][0], P[1][1]) : null,
             bme ? ranged(e.pressure_hpa, P[2][0], P[2][1]) : null, e.co2_ok === false || !(co2 > 0) ? null : co2,
-            ranged(lux, P[4][0], P[4][1])];
+            ranged(lux, P[4][0], P[4][1]), ranged(soil, P[5][0], P[5][1])];
 }
 
 /* ---------- 24 h history (per browser, plus the hub's history topic) ---------- */
@@ -228,7 +232,7 @@ function setHistory(h) {
         col.forEach(function (v, j) {
             var b = end - (col.length - 1 - j) * step;
             var o = {}; o[s.key] = v; if (i < 3) o.ok = true;
-            var val = i === 4 ? envValues({}, v)[i] : envValues(o)[i];
+            var val = i === 4 ? envValues({}, v)[i] : i === 5 ? envValues({}, null, v)[i] : envValues(o)[i];
             if (val === null) { if (v !== null) warn('history ' + s.key, v); return; }
             (next[b] || (next[b] = SERIES.map(function () { return null; })))[i] = val;
         });
@@ -258,7 +262,8 @@ function render(state) {
     var h = state.hub || {};
     var lr = state.living_room;
     living = lr ? { online: lr.online, age_s: lr.age_s } : { online: false, age_s: null };
-    latest = envValues(state.env, lr && lr.online ? lr.lux : null);
+    latest = envValues(state.env, lr && lr.online ? lr.lux : null,
+                      lr && lr.online && lr.moisture && lr.moisture.length ? lr.moisture[0] : null);
     renderEnv();
     var rows = [];
     var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
@@ -382,6 +387,7 @@ function draw(c) {
     lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
     if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
     if (s.key === 'lux') lo = 0;
+    if (s.key === 'soil') { lo = Math.max(0, lo); hi = Math.min(100, hi); }
     var X = function (t) { return L + (t - x0) / DAY * pw; };
     var Y = function (v) { return T + (1 - (v - lo) / (hi - lo)) * ph; };
     c.x = X; c.y = Y;
@@ -425,7 +431,7 @@ function draw(c) {
         out.push('<circle class="c-dot" r="4" cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '"/>');
     } else {
         out.push('<text class="c-empty" x="' + (L + pw / 2) + '" y="' + (T + ph / 2 + 4) + '" text-anchor="middle">' +
-            (s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? 'No light readings yet' : 'Collecting readings…') + '</text>');
+            (s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? 'No light readings yet' : s.key === 'soil' && latest[5] === null ? 'No soil readings yet' : 'Collecting readings…') + '</text>');
     }
     out.push('<g class="c-hover" style="display:none"><line class="c-cross" y1="' + T + '" y2="' + (T + ph) + '"/>' +
         '<circle class="c-dot" r="5"/></g>');
