@@ -1,0 +1,151 @@
+// Tests for the pure functions in static/live.js (no browser, no MQTT).
+// Run: node tests/live.test.js
+'use strict';
+var assert = require('assert');
+var path = require('path');
+var L = require(path.join(__dirname, '..', 'static', 'live.js'));
+
+var n = 0, failed = 0;
+function test(name, fn) {
+    n++;
+    try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message); }
+}
+var origWarn = console.warn;
+function quiet(fn) { console.warn = function () { }; try { return fn(); } finally { console.warn = origWarn; } }
+
+test('PLANTS: 6 plants, S1 Paşa kılıcı (snake plant) is drier than the rest', function () {
+    assert.strictEqual(L.NP, 6);
+    assert.strictEqual(L.PLANTS[0].name, 'Paşa kılıcı');
+    assert.deepStrictEqual(L.PLANTS.slice(1).map(function (p) { return p.name; }), ['Plant 1', 'Plant 2', 'Plant 3', 'Plant 4', 'Plant 5']);
+    L.PLANTS.slice(1).forEach(function (p) { assert.deepStrictEqual([p.dry, p.wet], [30, 60]); });
+    assert.ok(L.PLANTS[0].wet < 30 + 10 && L.PLANTS[0].dry < 30, 'snake plant band must be much drier');
+    assert.strictEqual(L.PLANTS[0].wetLvl, 'poor', 'too wet is the warning side for the snake plant');
+});
+
+test('plantLevel: per-plant rating', function () {
+    // snake plant 10..35
+    assert.deepStrictEqual(L.plantLevel(0, 5), ['fair', 'Dry']);
+    assert.deepStrictEqual(L.plantLevel(0, 10), ['good', 'OK']);
+    assert.deepStrictEqual(L.plantLevel(0, 35), ['good', 'OK']);
+    assert.deepStrictEqual(L.plantLevel(0, 36), ['poor', 'Wet']);
+    assert.deepStrictEqual(L.plantLevel(0, 45), ['poor', 'Wet']);
+    // generic 30..60: the same 45 % is fine
+    assert.deepStrictEqual(L.plantLevel(1, 45), ['good', 'OK']);
+    assert.deepStrictEqual(L.plantLevel(1, 29), ['poor', 'Dry']);
+    assert.deepStrictEqual(L.plantLevel(1, 61), ['fair', 'Wet']);
+    assert.deepStrictEqual(L.plantLevel(5, 0), ['poor', 'Dry']);
+    assert.deepStrictEqual(L.plantLevel(5, 100), ['fair', 'Wet']);
+    assert.strictEqual(L.plantLevel(6, 50), null, 'no 7th plant');
+});
+
+test('N/A handling: -1, 255, null, undefined, >100, <0, strings, NaN', function () {
+    [-1, 255, null, undefined, 101, 100.5, -0.1, '50', NaN, Infinity, {}, []].forEach(function (v) {
+        assert.strictEqual(L.moist(v), null, String(v));
+        assert.strictEqual(L.plantLevel(0, v), null, String(v));
+    });
+    assert.strictEqual(L.moist(0), 0);
+    assert.strictEqual(L.moist(100), 100);
+});
+
+test('cleanState: moisture sanitised and cut to 6 entries', function () {
+    var st = quiet(function () {
+        return L.cleanState({ living_room: { online: true, lux: 12, age_s: 3, moisture: [22, -1, 255, null, 101, 40, 50, 60] } });
+    });
+    assert.deepStrictEqual(st.living_room.moisture, [22, null, null, null, null, 40]);
+    var bad = quiet(function () { return L.cleanState({ living_room: { online: true, moisture: 'x' } }); });
+    assert.deepStrictEqual(bad.living_room.moisture, []);
+});
+
+test('plantTiles: one tile per entry sent, N/A for missing, named, rated by own range', function () {
+    var t = L.plantTiles([22, null, 70]);
+    assert.strictEqual(t.length, 3);
+    assert.deepStrictEqual(t[0].slice(0, 3), ['Paşa kılıcı', '22 %', 'lvl-good']);
+    assert.ok(/^OK · 10–35 %$/.test(t[0][3]), t[0][3]);
+    assert.deepStrictEqual(t[1].slice(0, 3), ['Plant 1', 'N/A', 'na']);
+    assert.deepStrictEqual(t[2].slice(0, 3), ['Plant 2', '70 %', 'lvl-fair']);
+    assert.strictEqual(L.plantTiles([]).length, 1, 'no entries: one N/A tile');
+    assert.strictEqual(L.plantTiles(null)[0][1], 'N/A');
+    assert.strictEqual(L.plantTiles([1, 2, 3, 4, 5, 6, 7, 8]).length, 6, 'max 6');
+    assert.deepStrictEqual(L.plantTiles([45])[0].slice(1, 3), ['45 %', 'lvl-poor'], 'snake plant at 45 % is too wet');
+});
+
+test('envValues: 5 room values + 6 plants', function () {
+    var v = L.envValues({ temp_c: 21, humidity: 45, pressure_hpa: 950, co2_ppm: 600 }, 120, [22, -1, 50]);
+    assert.strictEqual(v.length, L.NV);
+    assert.deepStrictEqual(v, [21, 45, 950, 600, 120, 22, null, 50, null, null, null]);
+    assert.deepStrictEqual(L.envValues({}, null, null).slice(L.NB), [null, null, null, null, null, null]);
+});
+
+test('storage: v1 rows migrate with soil -> plant 1, v2 rows load as is', function () {
+    var p = L.storedPoints({ v: 1, p: [[1700000000, 21, 45, 950, 600, 120, 18], [1700000060, 21, 45, 950, 600, 120, null], [1700000120, 21]] });
+    assert.deepStrictEqual(p[1700000000], [21, 45, 950, 600, 120, 18, null, null, null, null, null]);
+    assert.strictEqual(p[1700000060][5], null);
+    assert.strictEqual(p[1700000120].length, L.NV);
+    var q = L.storedPoints({ v: 2, p: [[1700000000, 21, 45, 950, 600, 120, 18, 40, 255, -1, 50, 60]] });
+    assert.deepStrictEqual(q[1700000000], [21, 45, 950, 600, 120, 18, 40, null, null, 50, 60]);
+    assert.deepStrictEqual(L.storedPoints({ v: 3, p: [[1, 2]] }), {});
+    assert.deepStrictEqual(L.storedPoints(null), {});
+    assert.deepStrictEqual(L.storedPoints({ v: 2, p: [null, 'x', [null, 1]] }), {});
+});
+
+test('history: missing plant keys are fine; soil / soil1..6 / moisture[[..]] accepted', function () {
+    var end = 1700003000;
+    var h = L.parseHistory({ step: 300, end: end, temp_c: [20, 21] });
+    assert.ok(h);
+    assert.deepStrictEqual(h.slots[end].slice(L.NB), [null, null, null, null, null, null]);
+    h = quiet(function () { return L.parseHistory({ step: 300, end: end, soil: [10, 20] }); });
+    assert.strictEqual(h.slots[end][L.NB], 20);
+    assert.strictEqual(h.slots[end - 300][L.NB], 10);
+    h = quiet(function () { return L.parseHistory({ step: 300, end: end, soil1: [11], soil3: [33, -1], soil6: [300] }); });
+    assert.strictEqual(h.slots[end - 300][L.NB + 2], 33);
+    assert.strictEqual(h.slots[end][L.NB + 2], null, '-1 = no reading');
+    assert.strictEqual(h.slots[end][L.NB + 5], null, '300 % rejected');
+    assert.strictEqual(h.slots[end][L.NB], 11);
+    h = L.parseHistory({ step: 300, end: end, moisture: [[5], null, [25]] });
+    assert.strictEqual(h.slots[end][L.NB], 5);
+    assert.strictEqual(h.slots[end][L.NB + 1], null);
+    assert.strictEqual(h.slots[end][L.NB + 2], 25);
+    assert.strictEqual(quiet(function () { return L.parseHistory({ step: 0, end: end }); }), null);
+});
+
+test('plantSeries: one line per plant with data in the window, others left out', function () {
+    var b = 1700000000, NB = L.NB;
+    function row(t, plants) { return [t, 20, 40, 950, 600, 100].concat(plants); }
+    var rows = [
+        row(b - 100, [99, 99, null, null, null, null]),          // before the window
+        row(b, [20, null, null, 50, null, null]),
+        row(b + 60, [21, 40, null, null, null, null]),
+        row(b + 120, [null, 41, null, 52, null, null])
+    ];
+    var ms = L.plantSeries(rows, b);
+    assert.deepStrictEqual(ms.lines.map(function (l) { return l.k; }), [0, 1, 3]);
+    assert.deepStrictEqual(ms.lines[0].pts, [[b, 20], [b + 60, 21]]);
+    assert.deepStrictEqual(ms.lines[1].pts, [[b + 60, 40], [b + 120, 41]]);
+    assert.deepStrictEqual(ms.lines[2].pts, [[b, 50], [b + 120, 52]]);
+    assert.deepStrictEqual(ms.ts, [b, b + 60, b + 120]);
+    assert.strictEqual(L.plantSeries([row(b, [null, null, null, null, null, null])], b).lines.length, 0);
+    // tooltip values: named plants at one time, N/A (null) when no point within GAP
+    var at = L.valuesAt(ms.lines, b + 60);
+    assert.deepStrictEqual(at, [{ k: 0, v: 21 }, { k: 1, v: 40 }, { k: 3, v: 50 }]);
+    var far = L.valuesAt(ms.lines, b + 120 + L.GAP + 60);
+    assert.deepStrictEqual(far.map(function (o) { return o.v; }), [null, null, null]);
+    void NB;
+});
+
+test('moistSummary: header text and level', function () {
+    assert.deepStrictEqual(L.moistSummary([null, null, null, null, null, null]), ['N/A', null]);
+    assert.deepStrictEqual(L.moistSummary([20, 45, null, null, null, null]), ['All OK', 'good']);
+    assert.deepStrictEqual(L.moistSummary([50, 45, null, null, null, null]), ['1 wet', 'poor']);
+    assert.deepStrictEqual(L.moistSummary([20, 10, 70, null, null, null]), ['1 dry · 1 wet', 'poor']);
+    assert.deepStrictEqual(L.moistSummary([20, 45, 70, null, null, null]), ['1 wet', 'fair']);
+});
+
+test('names are escaped; markers are plain SVG', function () {
+    assert.strictEqual(L.esc('<b>"x"&'), '&lt;b&gt;&quot;x&quot;&amp;');
+    ['circle', 'rect', 'polygon', 'polygon', 'polygon', 'polygon'].forEach(function (tag, k) {
+        assert.ok(L.marker(k, 10, 10, 4, 'c-mk p' + k).indexOf('<' + tag + ' class="c-mk p' + k + '"') === 0);
+    });
+});
+
+console.log('\n' + (n - failed) + '/' + n + ' passed');
+process.exit(failed ? 1 : 0);

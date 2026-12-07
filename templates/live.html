@@ -33,9 +33,9 @@
 
     <div class="charts-head">
         <h2>Last 24 hours</h2>
-        <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: comfortable range (where one applies).</p>
+        <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: comfortable range (where one applies). Soil moisture: select a plant's name to highlight it and shade its OK range.</p>
     </div>
-    <div class="charts" id="charts"></div>
+    <div class="charts live-plants" id="charts"></div>
 
     <div id="nodes"></div>
 </div>
@@ -99,6 +99,39 @@
 .chart-tip b { font: 600 .95rem var(--font-head); font-variant-numeric: tabular-nums; display: block; }
 .chart-tip[hidden] { display: none; }
 
+/* Soil moisture: one line per plant. Colours checked for colour-blind
+   separation on both surfaces; each line also has its own dash and marker. */
+.live-plants { --p0: #257de0; --p1: #f47230; --p2: #00b894; --p3: #6a4ce2; --p4: #ee7fac; --p5: #008a17; }
+@media (prefers-color-scheme: dark) {
+    .live-plants { --p0: #338ced; --p1: #e76624; --p2: #00a888; --p3: #9887ef; --p4: #e24d8b; --p5: #0aac23; }
+}
+.chart-wide { grid-column: 1 / -1; }
+.chart.chart-multi { height: 220px; }
+.c-pl { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: butt; }
+.c-pl.hl { stroke-width: 3; }
+.c-pl.dim, .c-mk.dim { opacity: .28; }
+.c-mk { stroke: var(--surface); stroke-width: 1.5; }
+.p0 { --pc: var(--p0); } .p1 { --pc: var(--p1); } .p2 { --pc: var(--p2); }
+.p3 { --pc: var(--p3); } .p4 { --pc: var(--p4); } .p5 { --pc: var(--p5); }
+.c-pl { stroke: var(--pc); } .c-mk, .tip-sw { fill: var(--pc); background: var(--pc); }
+.c-pl.p1 { stroke-dasharray: 7 4; } .c-pl.p2 { stroke-dasharray: 2 3; } .c-pl.p3 { stroke-dasharray: 9 3 2 3; }
+.c-pl.p4 { stroke-dasharray: 14 5; } .c-pl.p5 { stroke-dasharray: 4 2 1 2; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
+.lg-item { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink); font: 500 .85rem var(--font); cursor: pointer; max-width: 100%; }
+.lg-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-item:hover { border-color: var(--muted); }
+.lg-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lg-item.hl { border-color: var(--ink); font-weight: 700; box-shadow: inset 0 0 0 1px var(--ink); }
+.lg-item.hidden { color: var(--muted); }
+.lg-item.hidden span { text-decoration: line-through; }
+.lg-item.hidden .lg-sw { opacity: .35; }
+.lg-sw { width: 30px; height: 12px; flex: none; overflow: visible; }
+.tip-time { font-size: .78rem; opacity: .85; margin-bottom: 2px; }
+.tip-row { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
+.tip-row b { margin-left: auto; padding-left: 10px; font: 600 .85rem var(--font-head); font-variant-numeric: tabular-nums; }
+.tip-row.hl { font-weight: 700; }
+.tip-sw { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+
 @media (max-width: 820px) {
     .live-top, .charts { grid-template-columns: 1fr; }
     .live-wide .live-grid-2 { grid-template-columns: 1fr 1fr; }
@@ -107,6 +140,8 @@
     .live-card { padding: 16px; margin: 12px 0; }
     .live-v { font-size: 1.3rem; }
     .chart { height: 150px; }
+    .chart.chart-multi { height: 200px; }
+    .lg-item { font-size: .8rem; padding: 3px 8px 3px 5px; }
 }
 </style>
 

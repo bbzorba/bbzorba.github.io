@@ -23,22 +23,49 @@ var SERIES = [
     // Living room light: the chart has no comfort band; the tile rates it for house plants (see LIGHT_LEVELS)
     { key: 'lux', name: 'Light (living room)', unit: 'lx', dec: 0, minSpan: 20, plain: true,
       empty: [0, 100], bandText: 'living room light' },
-    // Living room soil moisture (first HW390 sensor); same ratings as MOIST_LEVELS
-    { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10,
-      good: [30, 60], fair: [30, 100], empty: [0, 100], bandText: 'OK for most house plants 30–60 %',
-      labels: ['Dry', 'Dry', 'OK', 'Wet', 'Wet'] }
+    // Living room soil moisture: one chart, one line per plant (see PLANTS)
+    { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10, multi: true,
+      empty: [0, 100] }
 ];
-var NS = SERIES.length;
+var NB = 5;               // single-value series (SERIES[0..4]); the plants follow them in each stored row
 
-// Plant-friendly ratings for the living-room tiles: [upper bound (exclusive), word, level].
+// Living-room plants, one per soil sensor: index = sensor index (S1..S6) =
+// index in living_room.moisture[]. Moisture is % from a capacitive sensor
+// calibrated 0 % = dry, in air and 100 % = in water. The plant's OK range is
+// dry..wet; below it is 'Dry', above it 'Wet'. dryLvl/wetLvl say how bad each
+// side is: 'poor' = red, 'fair' = yellow.
+//
+// S1 Paşa kılıcı = snake plant, Dracaena (formerly Sansevieria) trifasciata.
+// A succulent: let the soil dry out (almost) completely between waterings;
+// too much water, or standing in water, rots the roots. Sources:
+//   RHS, How to grow sansevieria: https://www.rhs.org.uk/plants/sansevieria/growing-guide
+//   NYBG, How should I water a snake plant?: https://libanswers.nybg.org/faq/272887
+//   Clemson HGIC, Indoor plants: watering: https://hgic.clemson.edu/factsheet/indoor-plants-watering/
+// On this scale dry potting mix reads about 5–20 % and freshly watered mix
+// 60–80 %, so: OK 10–35 %, above 35 % too wet (red, the risky side), below
+// 10 % bone dry (yellow: it copes for weeks, water soon).
+// S2..S6: unnamed for now; a generic house-plant range of 30–60 %.
+var PLANTS = [
+    { name: 'Paşa kılıcı', dry: 10, wet: 35, dryLvl: 'fair', wetLvl: 'poor' },
+    { name: 'Plant 1', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Plant 2', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Plant 3', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Plant 4', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Plant 5', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' }
+];
+var NP = PLANTS.length;   // at most this many moisture entries are used
+var NV = NB + NP;         // values per stored row: [temp, hum, pres, co2, lux, plant 1..6]
+// Each plant's line also has its own dash pattern (CSS .p0-.p5) and marker
+// shape, so the lines are told apart without colour.
+var MARKS = ['circle', 'square', 'triangle', 'diamond', 'down', 'cross'];
+
+// Plant-friendly ratings for the living-room light tile: [upper bound (exclusive), word, level].
 var LIGHT_LEVELS = [[50, 'Dark', 'poor'], [500, 'Dim', 'fair'], [2000, 'Moderate', 'good'],
                     [10000, 'Bright', 'good'], [Infinity, 'Very bright', 'fair']];
-var MOIST_LEVELS = [[30, 'Dry', 'poor'], [60, 'OK', 'good'], [Infinity, 'Wet', 'fair']];
 function rate(table, v) {
     for (var i = 0; i < table.length; i++) if (v < table[i][0]) return table[i];
     return table[table.length - 1];
 }
-var MAX_SOIL = 8;
 
 var DAY = 86400;          // chart window, seconds
 var BUCKET = 60;          // one stored point per minute
@@ -46,9 +73,12 @@ var BUCKET = 60;          // one stored point per minute
 // empty 5-minute history slot (the hub was unplugged or had no sensor).
 var GAP = 7 * 60;
 var OFFLINE_S = 90;        // hub publishes every 60 s: offline/stale after 90 s without a message
-var STORE_KEY = 'livelab.history.v1';
+var STORE_KEY = 'livelab.history.v2';     // rows [ts, NV values]
+var STORE_KEY_V1 = 'livelab.history.v1';  // old rows [ts, temp, hum, pres, co2, lux, soil]: soil = plant 1
 
-var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; }), living = { online: false, age_s: null }, fresh = { env: false, living: false };
+function blank() { var a = []; for (var i = 0; i < NV; i++) a.push(null); return a; }
+
+var hubOnline = null, lastMsg = 0, latest = blank(), living = { online: false, age_s: null }, fresh = { env: false, living: false };
 
 function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
@@ -63,7 +93,7 @@ function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
 // Everything from MQTT is untrusted (anyone can publish to a public broker):
 // check types and plausible ranges, drop unknown fields, log what is rejected.
 var MAX_PAYLOAD = 65536;
-var PLAUSIBLE = [[-40, 125], [0, 100], [300, 1100], [0, 40000], [0, 100000], [0, 100]];  // same order as SERIES
+var PLAUSIBLE = [[-40, 125], [0, 100], [300, 1100], [0, 40000], [0, 100000]];  // same order as SERIES[0..4]
 
 function warn(what, detail) { console.warn('[live] rejected ' + what, detail === undefined ? '' : detail); }
 
@@ -74,6 +104,20 @@ function text(s, max) {
 }
 
 function isObj(o) { return o !== null && typeof o === 'object' && !Array.isArray(o); }
+
+// Soil moisture %: 0..100, anything else (-1, 255, null, missing, > 100) = no reading
+function moist(v) { return ranged(v, 0, 100); }
+function noReading(v) { return v === null || v === undefined || v === -1 || v === 255; }
+
+// [level, word] for plant k at moisture v (%), or null if there is no reading
+function plantLevel(k, v) {
+    var p = PLANTS[k];
+    v = moist(v);
+    if (!p || v === null) return null;
+    if (v < p.dry) return [p.dryLvl, 'Dry'];
+    if (v <= p.wet) return ['good', 'OK'];
+    return [p.wetLvl, 'Wet'];
+}
 
 // Returns a new object with only the known, valid fields of a state message
 function cleanState(m) {
@@ -93,9 +137,14 @@ function cleanState(m) {
         out.living_room = {
             online: lr.online === true, lux: ranged(lr.lux, 0, 100000), age_s: ranged(lr.age_s, 0, 1e7)
         };
-        // soil moisture percent per sensor; 0..100, anything else (-1, 255) = no reading
+        // soil moisture percent per sensor (S1..S6); 0..100, anything else (-1, 255) = no reading
         out.living_room.moisture = Array.isArray(lr.moisture)
-            ? lr.moisture.slice(0, MAX_SOIL).map(function (x) { return ranged(x, 0, 100); }) : [];
+            ? lr.moisture.slice(0, NP).map(function (x, k) {
+                var v = moist(x);
+                if (v === null && !noReading(x)) warn('living_room.moisture[' + k + ']', x);
+                return v;
+            }) : [];
+        if (lr.moisture !== undefined && !Array.isArray(lr.moisture)) warn('living_room.moisture', 'not an array');
         if (lr.lux !== undefined && lr.lux !== null && out.living_room.lux === null) warn('living_room.lux', lr.lux);
         if (lr.age_s !== undefined && lr.age_s !== null && out.living_room.age_s === null) warn('living_room.age_s', lr.age_s);
     }
@@ -138,15 +187,24 @@ function level(i, v) {
     return ['poor', s.labels[4]];
 }
 
-// Room values from a state or history object; null where not available.
+// Room values (NV of them) from a state object; null where not available.
 // env.ok=false means the BME688 is missing; co2_ppm missing, null, <= 0 or
-// co2_ok=false means no CO₂ reading.
-function envValues(e, lux, soil) {
+// co2_ok=false means no CO₂ reading. moisture: one entry per plant.
+function envValues(e, lux, moisture) {
     e = e || {};
     var P = PLAUSIBLE, bme = e.ok !== false, co2 = ranged(e.co2_ppm, P[3][0], P[3][1]);
-    return [bme ? ranged(e.temp_c, P[0][0], P[0][1]) : null, bme ? ranged(e.humidity, P[1][0], P[1][1]) : null,
-            bme ? ranged(e.pressure_hpa, P[2][0], P[2][1]) : null, e.co2_ok === false || !(co2 > 0) ? null : co2,
-            ranged(lux, P[4][0], P[4][1]), ranged(soil, P[5][0], P[5][1])];
+    var out = [bme ? ranged(e.temp_c, P[0][0], P[0][1]) : null, bme ? ranged(e.humidity, P[1][0], P[1][1]) : null,
+               bme ? ranged(e.pressure_hpa, P[2][0], P[2][1]) : null, e.co2_ok === false || !(co2 > 0) ? null : co2,
+               ranged(lux, P[4][0], P[4][1])];
+    for (var k = 0; k < NP; k++) out.push(Array.isArray(moisture) ? moist(moisture[k]) : null);
+    return out;
+}
+
+// One history value for row index i (0..NV-1), or null if not plausible
+function histValue(i, v) {
+    if (i >= NB) return moist(v);
+    var r = ranged(v, PLAUSIBLE[i][0], PLAUSIBLE[i][1]);
+    return i === 3 && !(r > 0) ? null : r;
 }
 
 /* ---------- 24 h history (per browser, plus the hub's history topic) ---------- */
@@ -156,7 +214,7 @@ function envValues(e, lux, soil) {
 // (not saved; the broker keeps the latest copy). The charts use the live
 // points where this browser has them and the hub's averages everywhere else,
 // so time the page was closed is filled in.
-var points = {}, hist = {}, histStep = 300, rows = null;  // slot start (s) -> [v0..v3]
+var points = {}, hist = {}, histStep = 300, rows = null;  // slot start (s) -> [NV values]
 
 function prune() {
     var cut = Date.now() / 1000 - DAY - histStep;
@@ -197,16 +255,35 @@ function addPoint(ts, vals) {
     rows = null;
 }
 
+// A stored row as NV values. v1 rows held 6 values, the last one the single
+// soil sensor, which is plant 1 (index NB) in v2, so they keep their order.
+function storedRow(r, v) {
+    var n = v === 1 ? NB + 1 : NV;
+    return r.slice(1, 1 + n).concat(blank()).slice(0, NV).map(function (x, i) { return i >= NB ? moist(x) : num(x); });
+}
+
+// Stored points from a parsed store object {v, p: rows}; {} if unusable
+function storedPoints(o) {
+    var out = {};
+    if (!o || (o.v !== 1 && o.v !== 2) || !Array.isArray(o.p)) return out;
+    o.p.forEach(function (r) { if (Array.isArray(r) && num(r[0]) !== null) out[r[0]] = storedRow(r, o.v); });
+    return out;
+}
+
 function loadStore() {
+    var migrate = false;
     try {
         var o = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-        if (o && o.v === 1) o.p.forEach(function (r) { points[r[0]] = r.slice(1, 1 + NS).concat([null, null, null, null, null]).slice(0, NS).map(function (v) { return num(v); }); });
-    } catch (err) { /* private mode or corrupt: start empty */ }
+        if (!o) { o = JSON.parse(localStorage.getItem(STORE_KEY_V1) || 'null'); migrate = !!o; }
+        points = storedPoints(o);
+    } catch (err) { points = {}; /* private mode or corrupt: start empty */ }
     prune();
+    // keep the v1 copy until the v2 one is saved
+    if (migrate && saveStore()) try { localStorage.removeItem(STORE_KEY_V1); } catch (err) { }
 }
 
 function saveStore() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, p: liveRows() })); } catch (err) { }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 2, p: liveRows() })); return true; } catch (err) { return false; }
 }
 
 // Time of a state message: the hub's own clock if it sends one (Unix
@@ -219,27 +296,98 @@ function stamp(state, retained) {
     return retained ? null : Date.now() / 1000;
 }
 
+// History column of plant k, or null if the message has none. Accepted
+// forms: "moisture":[[..S1..],[..S2..],..], or "soil1".."soil6", or (plant 1
+// only) "soil". A missing key just leaves that plant to the live points.
+function plantColumn(h, k) {
+    if (Array.isArray(h.moisture) && Array.isArray(h.moisture[k])) return h.moisture[k];
+    if (Array.isArray(h['soil' + (k + 1)])) return h['soil' + (k + 1)];
+    if (k === 0 && Array.isArray(h.soil)) return h.soil;
+    return null;
+}
+
 // <prefix>/history: {"step":300,"end":<unix s>,"temp_c":[..],"humidity":[..],
-// "pressure_hpa":[..],"co2_ppm":[..]}, oldest first; each value is the
-// average of one step-long slot, the newest slot starting at "end"; null
-// where the hub took no reading. Each message replaces the previous one.
-function setHistory(h) {
-    if (!isObj(h)) { warn('history', 'not an object'); return; }
+// "pressure_hpa":[..],"co2_ppm":[..],"lux":[..], plant moisture (see
+// plantColumn)}, oldest first; each value is the average of one step-long
+// slot, the newest slot starting at "end"; null where the hub took no
+// reading. Each message replaces the previous one. Returns the slots.
+function parseHistory(h) {
+    if (!isObj(h)) { warn('history', 'not an object'); return null; }
     var step = num(h.step), end = num(h.end);
-    if (!(step >= 1 && step <= 86400) || !(end > 1.6e9 && end < 4e9)) { warn('history', 'bad step/end'); return; }
+    if (!(step >= 1 && step <= 86400) || !(end > 1.6e9 && end < 4e9)) { warn('history', 'bad step/end'); return null; }
     var next = {};
-    SERIES.forEach(function (s, i) {
-        var col = Array.isArray(h[s.key]) ? h[s.key].slice(-1000) : [];
+    for (var i = 0; i < NV; i++) {
+        var name = i < NB ? SERIES[i].key : 'moisture ' + (i - NB + 1);
+        var col = i < NB ? (Array.isArray(h[name]) ? h[name] : null) : plantColumn(h, i - NB);
+        if (!col) continue;
+        col = col.slice(-1000);
         col.forEach(function (v, j) {
-            var b = end - (col.length - 1 - j) * step;
-            var o = {}; o[s.key] = v; if (i < 3) o.ok = true;
-            var val = i === 4 ? envValues({}, v)[i] : i === 5 ? envValues({}, null, v)[i] : envValues(o)[i];
-            if (val === null) { if (v !== null) warn('history ' + s.key, v); return; }
-            (next[b] || (next[b] = SERIES.map(function () { return null; })))[i] = val;
+            var b = end - (col.length - 1 - j) * step, val = histValue(i, v);
+            if (val === null) { if (!noReading(v)) warn('history ' + name, v); return; }
+            (next[b] || (next[b] = blank()))[i] = val;
         });
-    });
-    hist = next; histStep = step;
+    }
+    return { step: step, slots: next };
+}
+
+function setHistory(h) {
+    var r = parseHistory(h);
+    if (!r) return;
+    hist = r.slots; histStep = r.step;
     prune();
+}
+
+// Chart data for the plants: the lines of the plants with at least one
+// reading at or after x0 (others are left out), and every time any of them
+// has a reading. rows: sorted [ts, NV values].
+function plantSeries(rows, x0) {
+    var lines = PLANTS.map(function (p, k) { return { k: k, pts: [] }; });
+    rows.forEach(function (r) {
+        if (r[0] < x0) return;
+        for (var k = 0; k < NP; k++) {
+            var v = r[1 + NB + k];
+            if (v !== null && v !== undefined) lines[k].pts.push([r[0], v]);
+        }
+    });
+    lines = lines.filter(function (l) { return l.pts.length; });
+    return { lines: lines, ts: times(lines) };
+}
+
+// sorted, unique times of the points of some lines
+function times(lines) {
+    var seen = {}, ts = [];
+    lines.forEach(function (l) { l.pts.forEach(function (p) { if (!seen[p[0]]) { seen[p[0]] = 1; ts.push(p[0]); } }); });
+    return ts.sort(function (a, b) { return a - b; });
+}
+
+// index of the item (sorted [t, ...]) nearest to time t, or null if none
+function nearestIn(a, t) {
+    var lo = 0, hi = a.length - 1;
+    if (!a.length) return null;
+    while (hi - lo > 1) { var m = (lo + hi) >> 1; if (a[m][0] < t) lo = m; else hi = m; }
+    return Math.abs(a[lo][0] - t) <= Math.abs(a[hi][0] - t) ? lo : hi;
+}
+
+// Each line's value at time t: its nearest point within GAP, else null
+function valuesAt(lines, t) {
+    return lines.map(function (l) {
+        var j = nearestIn(l.pts, t), p = j === null ? null : l.pts[j];
+        return { k: l.k, v: p && Math.abs(p[0] - t) <= GAP ? p[1] : null };
+    });
+}
+
+// Header for the moisture chart from the latest plant values: [text, level]
+function moistSummary(vals) {
+    var n = { poor: 0, fair: 0, good: 0 }, dry = 0, wet = 0, any = false;
+    vals.forEach(function (v, k) {
+        var lv = plantLevel(k, v);
+        if (!lv) return;
+        any = true; n[lv[0]]++;
+        if (lv[1] === 'Dry') dry++; else if (lv[1] === 'Wet') wet++;
+    });
+    if (!any) return ['N/A', null];
+    if (!dry && !wet) return ['All OK', 'good'];
+    return [[dry ? dry + ' dry' : '', wet ? wet + ' wet' : ''].filter(String).join(' · '), n.poor ? 'poor' : 'fair'];
 }
 
 /* ---------- tiles ---------- */
@@ -250,6 +398,18 @@ function tiles(items) {
             '</div><div class="live-v">' + esc(t[1]) + '</div>' +
             (t[3] !== undefined ? '<div class="live-lvl">' + esc(t[3]) + '</div>' : '') + '</div>';
     }).join('');
+}
+
+// One tile per moisture entry the hub sent (at least one, at most NP), each
+// rated against its own plant's range: [name, value, class, word]
+function plantTiles(moisture) {
+    var m = Array.isArray(moisture) ? moisture.slice(0, NP) : [], out = [];
+    for (var k = 0; k < Math.max(1, m.length); k++) {
+        var v = moist(m[k]), lv = plantLevel(k, v), p = PLANTS[k];
+        out.push([p.name, v === null ? 'N/A' : fixed(v, 0) + ' %', lv ? 'lvl-' + lv[0] : 'na',
+                  lv ? lv[1] + ' · ' + p.dry + '–' + p.wet + ' %' : 'not available']);
+    }
+    return out;
 }
 
 function renderEnv() {
@@ -263,20 +423,12 @@ function render(state) {
     var h = state.hub || {};
     var lr = state.living_room;
     living = lr ? { online: lr.online, age_s: lr.age_s } : { online: false, age_s: null };
-    latest = envValues(state.env, lr && lr.online ? lr.lux : null,
-                      lr && lr.online && lr.moisture && lr.moisture.length ? lr.moisture[0] : null);
+    latest = envValues(state.env, lr && lr.online ? lr.lux : null, lr && lr.online ? lr.moisture : null);
     renderEnv();
     var rows = [];
     var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
     rows.push(['Light', lx === null ? 'N/A' : fmtVal(4, lx), lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']);
-    var soil = lr && lr.online && lr.moisture ? lr.moisture : [];
-    if (!soil.length) soil = [null];
-    soil.forEach(function (m, i) {
-        var mt = m === null ? null : rate(MOIST_LEVELS, m);
-        rows.push([soil.length > 1 ? 'Soil moisture ' + (i + 1) : 'Soil moisture', m === null ? 'N/A' : fixed(m, 0) + ' %',
-                   mt ? 'lvl-' + mt[2] : 'na', mt ? mt[1] : 'not available']);
-    });
-    document.getElementById('living').innerHTML = tiles(rows);
+    document.getElementById('living').innerHTML = tiles(rows.concat(plantTiles(lr && lr.online ? lr.moisture : null)));
     fresh.env = !!(state.env && state.env.ok !== false);
     fresh.living = !!(lr && lr.online);
     document.getElementById('hub').innerHTML = tiles([
@@ -296,7 +448,7 @@ function render(state) {
     }).join('');
 }
 
-/* ---------- charts (plain SVG, one per room value) ---------- */
+/* ---------- charts (plain SVG, one per room value; one for all plants) ---------- */
 
 var charts = [];
 var fmtTime = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -307,19 +459,32 @@ function niceStep(raw) {
     return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
 
+// SVG marker of plant k at (x, y), radius about r
+function marker(k, x, y, r, cls) {
+    var m = MARKS[k % MARKS.length], a = '<' + (m === 'circle' ? 'circle' : m === 'square' ? 'rect' : 'polygon') + ' class="' + cls + '" ';
+    if (m === 'circle') return a + 'r="' + r + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '"/>';
+    if (m === 'square') return a + 'x="' + (x - r * 0.9).toFixed(1) + '" y="' + (y - r * 0.9).toFixed(1) + '" width="' + (r * 1.8).toFixed(1) + '" height="' + (r * 1.8).toFixed(1) + '"/>';
+    var P = m === 'triangle' ? [[0, -1.3], [1.15, 0.75], [-1.15, 0.75]]
+          : m === 'down' ? [[0, 1.3], [1.15, -0.75], [-1.15, -0.75]]
+          : m === 'diamond' ? [[0, -1.3], [1.3, 0], [0, 1.3], [-1.3, 0]]
+          : [[-.4, -1.2], [.4, -1.2], [.4, -.4], [1.2, -.4], [1.2, .4], [.4, .4], [.4, 1.2], [-.4, 1.2], [-.4, .4], [-1.2, .4], [-1.2, -.4], [-.4, -.4]];
+    return a + 'points="' + P.map(function (q) { return (x + q[0] * r).toFixed(1) + ',' + (y + q[1] * r).toFixed(1); }).join(' ') + '"/>';
+}
+
 function buildCharts() {
     var box = document.getElementById('charts');
     box.innerHTML = SERIES.map(function (s, i) {
-        return '<section class="live-card chart-card">' +
+        return '<section class="live-card chart-card' + (s.multi ? ' chart-wide' : '') + '">' +
             '<div class="chart-head"><h3>' + esc(s.name) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
             '<p class="chart-meta" id="meta' + i + '">&nbsp;</p>' +
-            '<div class="chart" id="chart' + i + '" tabindex="0" role="img" aria-label="' + esc(s.name) + ', last 24 hours">' +
-            '<svg aria-hidden="true"></svg><div class="chart-tip" hidden></div></div></section>';
+            '<div class="chart' + (s.multi ? ' chart-multi' : '') + '" id="chart' + i + '" tabindex="0" role="img" aria-label="' + esc(s.name) + ', last 24 hours">' +
+            '<svg aria-hidden="true"></svg><div class="chart-tip" hidden></div></div>' +
+            (s.multi ? '<div class="chart-legend" id="legend' + i + '" role="group" aria-label="Plants"></div>' : '') + '</section>';
     }).join('');
     SERIES.forEach(function (s, i) {
         var el = document.getElementById('chart' + i);
         var c = { i: i, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),
-                  data: [], active: null, x: null, y: null };
+                  data: [], active: null, x: null, y: null, hl: null, hidden: {}, lines: [], legendKey: '' };
         charts.push(c);
         el.addEventListener('pointerdown', function (ev) { point(c, ev); });
         el.addEventListener('pointermove', function (ev) {
@@ -341,6 +506,22 @@ function buildCharts() {
             ev.preventDefault();
             show(c, j);
         });
+        if (s.multi) {
+            c.legend = document.getElementById('legend' + i);
+            // a legend entry cycles: shown -> highlighted (with its OK band) -> hidden -> shown
+            c.legend.addEventListener('click', function (ev) {
+                var btn = ev.target.closest ? ev.target.closest('.lg-item') : null;
+                if (!btn) return;
+                var k = +btn.getAttribute('data-k');
+                if (!(k >= 0 && k < NP)) return;
+                if (c.hidden[k]) delete c.hidden[k];
+                else if (c.hl === k) { c.hl = null; c.hidden[k] = true; }
+                else c.hl = k;
+                draw(c);
+                var again = c.legend.querySelector('[data-k="' + k + '"]');
+                if (again) again.focus();
+            });
+        }
     });
     // Touch: a tap elsewhere on the page closes the open readout
     document.addEventListener('pointerdown', function (ev) {
@@ -356,30 +537,95 @@ function buildCharts() {
 
 function drawCharts() { charts.forEach(draw); }
 
+// path through [t, v] points, broken where readings are missing
+function linePath(pts, X, Y) {
+    var path = '', prev = null;
+    pts.forEach(function (p) {
+        path += (prev === null || p[0] - prev > GAP ? 'M' : 'L') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1);
+        prev = p[0];
+    });
+    return path;
+}
+
+// points with no neighbour within GAP (invisible as a path), except the last one
+function isolated(pts) {
+    return pts.filter(function (p, j) {
+        var a = pts[j - 1], z = pts[j + 1];
+        return (!a || p[0] - a[0] > GAP) && (!z || z[0] - p[0] > GAP) && j !== pts.length - 1;
+    });
+}
+
+function renderLegend(c) {
+    var key = c.lines.map(function (l) { return l.k + (c.hidden[l.k] ? 'h' : c.hl === l.k ? '*' : ''); }).join(',');
+    if (key === c.legendKey) return;
+    c.legendKey = key;
+    c.legend.innerHTML = c.lines.map(function (l) {
+        var k = l.k, name = PLANTS[k].name, st = c.hidden[k] ? 'hidden' : c.hl === k ? 'hl' : 'shown';
+        var tip = st === 'shown' ? 'highlight ' + name : st === 'hl' ? 'hide ' + name : 'show ' + name;
+        return '<button type="button" class="lg-item ' + st + '" data-k="' + k + '" aria-pressed="' + (st === 'hl') + '" title="' + esc(tip) + '"' +
+            ' aria-label="' + esc(name + (st === 'hl' ? ', highlighted' : st === 'hidden' ? ', hidden' : '') + '. Select to ' + tip.split(' ')[0]) + '">' +
+            '<svg class="lg-sw" viewBox="0 0 30 12" aria-hidden="true"><line class="c-pl p' + k + '" x1="1" x2="29" y1="6" y2="6"/>' +
+            marker(k, 15, 6, 4, 'c-mk p' + k) + '</svg><span>' + esc(name) + '</span></button>';
+    }).join('');
+}
+
 function draw(c) {
     var s = SERIES[c.i], W = c.el.clientWidth, H = c.el.clientHeight;
     if (!W || !H) return;
     var now = Date.now() / 1000, x0 = now - DAY;
     var L = 40, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
-    c.data = sortedRows().filter(function (r) { return r[0] >= x0 && r[c.i + 1] !== null; })
-        .map(function (r) { return [r[0], r[c.i + 1]]; });
+    var nowEl = document.getElementById('now' + c.i), vs = [], band = null, meta, shown = [], empty = '';
 
-    // Header: current value with its level, and 24 h min/max
-    var nowEl = document.getElementById('now' + c.i), lv = level(c.i, latest[c.i]);
-    nowEl.textContent = fmtVal(c.i, latest[c.i]);
-    nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : (s.plain && latest[c.i] !== null ? '' : 'na'));
-    var meta = s.bandText;
-    if (c.data.length) {
-        var vs = c.data.map(function (d) { return d[1]; });
-        meta = 'min ' + fixed(Math.min.apply(null, vs), s.dec) + ' · max ' + fixed(Math.max.apply(null, vs), s.dec) +
-            ' ' + s.unit + ' · ' + s.bandText;
+    if (s.multi) {
+        // one line per plant with readings in the window; hidden ones are not drawn
+        var ms = plantSeries(sortedRows(), x0);
+        c.lines = ms.lines;
+        if (c.hl !== null && !ms.lines.some(function (l) { return l.k === c.hl; })) c.hl = null;
+        shown = ms.lines.filter(function (l) { return !c.hidden[l.k]; });
+        c.shown = shown;
+        c.data = times(shown).map(function (t) { return [t]; });
+        shown.forEach(function (l) { l.pts.forEach(function (p) { vs.push(p[1]); }); });
+        var plantNow = latest.slice(NB);
+        if (c.hl !== null) {
+            var hp = PLANTS[c.hl], hv = plantNow[c.hl], hlv = plantLevel(c.hl, hv);
+            band = [hp.dry, hp.wet];
+            nowEl.textContent = hp.name + ' ' + (hv === null ? 'N/A' : fixed(hv, 0) + ' %');
+            nowEl.className = 'chart-now ' + (hlv ? 'lvl-' + hlv[0] : 'na');
+            var hpts = ms.lines.filter(function (l) { return l.k === c.hl; })[0].pts.map(function (p) { return p[1]; });
+            meta = hp.name + ': min ' + fixed(Math.min.apply(null, hpts), 0) + ' · max ' + fixed(Math.max.apply(null, hpts), 0) +
+                ' % · shaded: OK\u00a0' + hp.dry + '\u2060–\u2060' + hp.wet + '\u00a0%';
+        } else {
+            var sum = moistSummary(plantNow);
+            nowEl.textContent = sum[0];
+            nowEl.className = 'chart-now ' + (sum[1] ? 'lvl-' + sum[1] : 'na');
+            meta = ms.lines.length ? ms.lines.length + (ms.lines.length === 1 ? ' plant' : ' plants') +
+                ' · select a name to highlight it and show its OK range' : 'one line per plant';
+        }
+        renderLegend(c);
+        empty = !ms.lines.length ? 'No soil readings yet' : !shown.length ? 'All plants hidden' : '';
+    } else {
+        c.data = sortedRows().filter(function (r) { return r[0] >= x0 && r[c.i + 1] !== null; })
+            .map(function (r) { return [r[0], r[c.i + 1]]; });
+        vs = c.data.map(function (d) { return d[1]; });
+        band = s.plain ? null : s.good;
+        // Header: current value with its level, and 24 h min/max
+        var lv = level(c.i, latest[c.i]);
+        nowEl.textContent = fmtVal(c.i, latest[c.i]);
+        nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : (s.plain && latest[c.i] !== null ? '' : 'na'));
+        meta = s.bandText;
+        if (c.data.length)
+            meta = 'min ' + fixed(Math.min.apply(null, vs), s.dec) + ' · max ' + fixed(Math.max.apply(null, vs), s.dec) +
+                ' ' + s.unit + ' · ' + s.bandText;
+        else
+            empty = s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? 'No light readings yet' : 'Collecting readings…';
     }
     document.getElementById('meta' + c.i).textContent = meta;
 
     // Y domain from the data, padded, with a minimum span so noise stays flat
     var lo, hi;
-    if (c.data.length) {
+    if (vs.length) {
         lo = Math.min.apply(null, vs); hi = Math.max.apply(null, vs);
+        if (band && s.multi) { lo = Math.min(lo, band[0]); hi = Math.max(hi, band[1]); }
     } else {
         lo = s.empty[0]; hi = s.empty[1];
     }
@@ -388,14 +634,14 @@ function draw(c) {
     lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
     if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
     if (s.key === 'lux') lo = 0;
-    if (s.key === 'soil') { lo = Math.max(0, lo); hi = Math.min(100, hi); }
+    if (s.multi) { lo = Math.max(0, lo); hi = Math.min(100, hi); }
     var X = function (t) { return L + (t - x0) / DAY * pw; };
     var Y = function (v) { return T + (1 - (v - lo) / (hi - lo)) * ph; };
     c.x = X; c.y = Y;
 
     var out = [];
     // comfortable band, clipped to the plot
-    var b0 = s.plain ? 0 : Math.max(lo, s.good[0]), b1 = s.plain ? 0 : Math.min(hi, s.good[1]);
+    var b0 = band ? Math.max(lo, band[0]) : 0, b1 = band ? Math.min(hi, band[1]) : 0;
     if (b1 > b0) out.push('<rect class="c-band" x="' + L + '" width="' + pw + '" y="' + Y(b1) + '" height="' + (Y(b0) - Y(b1)) + '"/>');
     // horizontal grid + y labels
     var dec = (String(st).split('.')[1] || '').length;
@@ -414,28 +660,25 @@ function draw(c) {
     }
     out.push('<line class="c-axis" x1="' + L + '" x2="' + (L + pw) + '" y1="' + (T + ph) + '" y2="' + (T + ph) + '"/>');
 
-    if (c.data.length) {
-        // line, broken where readings are missing
-        var path = '', prev = null;
-        c.data.forEach(function (p) {
-            path += (prev === null || p[0] - prev > GAP ? 'M' : 'L') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1);
-            prev = p[0];
+    if (s.multi && shown.length) {
+        // highlighted line last, so it is drawn on top
+        shown.slice().sort(function (a, b) { return (a.k === c.hl) - (b.k === c.hl); }).forEach(function (l) {
+            var cls = ' p' + l.k + (c.hl === null ? '' : c.hl === l.k ? ' hl' : ' dim');
+            out.push('<path class="c-line c-pl' + cls + '" d="' + linePath(l.pts, X, Y) + '"/>');
+            isolated(l.pts).forEach(function (p) { out.push(marker(l.k, X(p[0]), Y(p[1]), 3, 'c-mk' + cls)); });
+            var last = l.pts[l.pts.length - 1];
+            out.push(marker(l.k, X(last[0]), Y(last[1]), 4.5, 'c-mk' + cls));
         });
-        out.push('<path class="c-line" d="' + path + '"/>');
-        // isolated points (no neighbour within GAP) would be invisible as a path
-        c.data.forEach(function (p, j) {
-            var a = c.data[j - 1], z = c.data[j + 1];
-            if ((!a || p[0] - a[0] > GAP) && (!z || z[0] - p[0] > GAP) && j !== c.data.length - 1)
-                out.push('<circle class="c-dot" r="2.5" cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '"/>');
-        });
+    } else if (!s.multi && c.data.length) {
+        out.push('<path class="c-line" d="' + linePath(c.data, X, Y) + '"/>');
+        isolated(c.data).forEach(function (p) { out.push('<circle class="c-dot" r="2.5" cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '"/>'); });
         var last = c.data[c.data.length - 1];
         out.push('<circle class="c-dot" r="4" cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '"/>');
     } else {
-        out.push('<text class="c-empty" x="' + (L + pw / 2) + '" y="' + (T + ph / 2 + 4) + '" text-anchor="middle">' +
-            (s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? 'No light readings yet' : s.key === 'soil' && latest[5] === null ? 'No soil readings yet' : 'Collecting readings…') + '</text>');
+        out.push('<text class="c-empty" x="' + (L + pw / 2) + '" y="' + (T + ph / 2 + 4) + '" text-anchor="middle">' + esc(empty) + '</text>');
     }
     out.push('<g class="c-hover" style="display:none"><line class="c-cross" y1="' + T + '" y2="' + (T + ph) + '"/>' +
-        '<circle class="c-dot" r="5"/></g>');
+        (s.multi ? '<g class="c-hdots"></g>' : '<circle class="c-dot" r="5"/>') + '</g>');
     c.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     c.svg.innerHTML = out.join('');
     c.el.setAttribute('aria-label', s.name + ', last 24 hours: ' + meta + '. Use the arrow keys to read values.');
@@ -447,12 +690,7 @@ function draw(c) {
     }
 }
 
-function nearest(c, t) {
-    var a = c.data, lo = 0, hi = a.length - 1;
-    if (!a.length) return null;
-    while (hi - lo > 1) { var m = (lo + hi) >> 1; if (a[m][0] < t) lo = m; else hi = m; }
-    return Math.abs(a[lo][0] - t) <= Math.abs(a[hi][0] - t) ? lo : hi;
-}
+function nearest(c, t) { return nearestIn(c.data, t); }
 
 function point(c, ev) {
     if (!c.data.length || !c.x) return;
@@ -465,16 +703,38 @@ function show(c, j) {
     var p = c.data[j], s = SERIES[c.i];
     if (!p) return;
     c.active = j; c.activeTs = p[0];
-    var x = c.x(p[0]), y = c.y(p[1]);
+    var x = c.x(p[0]);
     var g = c.svg.querySelector('.c-hover');
     g.style.display = '';
     g.querySelector('line').setAttribute('x1', x); g.querySelector('line').setAttribute('x2', x);
-    g.querySelector('circle').setAttribute('cx', x); g.querySelector('circle').setAttribute('cy', y);
     c.tip.innerHTML = '';
-    var b = document.createElement('b');
-    b.textContent = fixed(p[1], s.dec) + ' ' + s.unit;
-    c.tip.appendChild(b);
-    c.tip.appendChild(document.createTextNode(fmtTime.format(new Date(p[0] * 1000))));
+    if (s.multi) {
+        // every shown plant's value at this time, named
+        var vals = valuesAt(c.shown, p[0]), dots = '';
+        var tm = document.createElement('div');
+        tm.className = 'tip-time';
+        tm.textContent = fmtTime.format(new Date(p[0] * 1000));
+        c.tip.appendChild(tm);
+        vals.forEach(function (o) {
+            var cls = ' p' + o.k + (c.hl === null ? '' : c.hl === o.k ? ' hl' : ' dim');
+            if (o.v !== null) dots += marker(o.k, x, c.y(o.v), 4.5, 'c-mk' + cls);
+            var row = document.createElement('div'), sw = document.createElement('span'), nm = document.createElement('span'), b = document.createElement('b');
+            row.className = 'tip-row' + (c.hl === o.k ? ' hl' : '');
+            sw.className = 'tip-sw p' + o.k;
+            nm.textContent = PLANTS[o.k].name;
+            b.textContent = o.v === null ? 'N/A' : fixed(o.v, 0) + ' %';
+            row.appendChild(sw); row.appendChild(nm); row.appendChild(b);
+            c.tip.appendChild(row);
+        });
+        g.querySelector('.c-hdots').innerHTML = dots;
+    } else {
+        var y = c.y(p[1]);
+        g.querySelector('circle').setAttribute('cx', x); g.querySelector('circle').setAttribute('cy', y);
+        var b = document.createElement('b');
+        b.textContent = fixed(p[1], s.dec) + ' ' + s.unit;
+        c.tip.appendChild(b);
+        c.tip.appendChild(document.createTextNode(fmtTime.format(new Date(p[0] * 1000))));
+    }
     c.tip.hidden = false;
     var tw = c.tip.offsetWidth, W = c.el.clientWidth;
     // beside the crosshair, flipped to the left near the right edge
@@ -519,49 +779,61 @@ function showStatus() {
 
 /* ---------- start ---------- */
 
-loadStore();
-render({});
-buildCharts();
-drawCharts();
+function start() {
+    loadStore();
+    render({});
+    buildCharts();
+    drawCharts();
 
-var client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 5000 });
-client.on('connect', function () {
-    document.getElementById('status').textContent = 'Connected, waiting for data…';
-    client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history']);
-});
-client.on('message', function (topic, payload, packet) {
-    if (topic === PREFIX + '/status') {
-        // After a restart the broker can deliver the old connection's last
-        // will ("offline") after the new "online". Readings from the last
-        // OFFLINE_S (90 s) prove the hub is up, so they outrank that message.
-        hubOnline = String(payload) === 'online' || (lastMsg > 0 && Date.now() - lastMsg < OFFLINE_S * 1000);
-    } else {
-        try {
-            if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
-            var msg = JSON.parse(payload.toString());
-            if (topic === PREFIX + '/history') {
-                setHistory(msg);
-            } else {
-                msg = cleanState(msg);
-                if (!msg) { warn('state', 'not an object'); return; }
-                render(msg);
-                var ts = stamp(msg, packet && packet.retain);
-                if (ts !== null) addPoint(ts, latest);
-                lastMsg = ts !== null ? ts * 1000 : Date.now();
-                if (Date.now() - lastMsg < OFFLINE_S * 1000) hubOnline = true;
+    var client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 5000 });
+    client.on('connect', function () {
+        document.getElementById('status').textContent = 'Connected, waiting for data…';
+        client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history']);
+    });
+    client.on('message', function (topic, payload, packet) {
+        if (topic === PREFIX + '/status') {
+            // After a restart the broker can deliver the old connection's last
+            // will ("offline") after the new "online". Readings from the last
+            // OFFLINE_S (90 s) prove the hub is up, so they outrank that message.
+            hubOnline = String(payload) === 'online' || (lastMsg > 0 && Date.now() - lastMsg < OFFLINE_S * 1000);
+        } else {
+            try {
+                if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
+                var msg = JSON.parse(payload.toString());
+                if (topic === PREFIX + '/history') {
+                    setHistory(msg);
+                } else {
+                    msg = cleanState(msg);
+                    if (!msg) { warn('state', 'not an object'); return; }
+                    render(msg);
+                    var ts = stamp(msg, packet && packet.retain);
+                    if (ts !== null) addPoint(ts, latest);
+                    lastMsg = ts !== null ? ts * 1000 : Date.now();
+                    if (Date.now() - lastMsg < OFFLINE_S * 1000) hubOnline = true;
+                }
+                prune();
+                drawCharts();
+            } catch (err) {
+                warn('message', err && err.message);
             }
-            prune();
-            drawCharts();
-        } catch (err) {
-            warn('message', err && err.message);
         }
-    }
-    showStatus();
-});
-client.on('error', function () {
-    document.getElementById('status').textContent = 'Cannot reach the broker.';
-});
-setInterval(showStatus, 1000);
-setInterval(function () { prune(); drawCharts(); saveStore(); }, 60000);
-document.addEventListener('visibilitychange', function () { if (document.hidden) saveStore(); });
-window.addEventListener('pagehide', saveStore);
+        showStatus();
+    });
+    client.on('error', function () {
+        document.getElementById('status').textContent = 'Cannot reach the broker.';
+    });
+    setInterval(showStatus, 1000);
+    setInterval(function () { prune(); drawCharts(); saveStore(); }, 60000);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) saveStore(); });
+    window.addEventListener('pagehide', saveStore);
+}
+
+// In a browser: run. Under Node (tests/live.test.js): export the pure functions.
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
+        plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
+        parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
+        marker: marker, esc: esc };
+} else {
+    start();
+}
