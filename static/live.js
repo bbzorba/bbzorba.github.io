@@ -45,6 +45,7 @@ var BUCKET = 60;          // one stored point per minute
 // Break the line only where there were no readings at all: longer than one
 // empty 5-minute history slot (the hub was unplugged or had no sensor).
 var GAP = 7 * 60;
+var OFFLINE_S = 90;        // hub publishes every 60 s: offline/stale after 90 s without a message
 var STORE_KEY = 'livelab.history.v1';
 
 var hubOnline = null, lastMsg = 0, latest = SERIES.map(function () { return null; }), living = { online: false, age_s: null }, fresh = { env: false, living: false };
@@ -500,14 +501,14 @@ function showStatus() {
     var dot = document.getElementById('dot'), st = document.getElementById('status');
     var age = lastMsg ? Math.max(0, Math.round((Date.now() - lastMsg) / 1000)) : null;
     document.getElementById('cards').className = hubOnline === false ? 'stale' : '';
-    var live = hubOnline !== false && age !== null && age < 30;
+    var live = hubOnline !== false && age !== null && age < OFFLINE_S;
     setBadge('badge-env', live && fresh.env);
     setBadge('badge-living', live && fresh.living);
     setBadge('badge-hub', live);
     if (hubOnline === false) {
         dot.className = 'live-dot off';
         st.textContent = 'Hub is offline. Showing its last readings.';
-    } else if (age !== null && age < 30) {
+    } else if (age !== null && age < OFFLINE_S) {
         dot.className = 'live-dot on';
         st.textContent = 'Live · updated ' + (age < 2 ? 'just now' : age + ' s ago');
     } else if (age !== null) {
@@ -532,8 +533,8 @@ client.on('message', function (topic, payload, packet) {
     if (topic === PREFIX + '/status') {
         // After a restart the broker can deliver the old connection's last
         // will ("offline") after the new "online". Readings from the last
-        // 30 s prove the hub is up, so they outrank that message.
-        hubOnline = String(payload) === 'online' || (lastMsg > 0 && Date.now() - lastMsg < 30000);
+        // OFFLINE_S (90 s) prove the hub is up, so they outrank that message.
+        hubOnline = String(payload) === 'online' || (lastMsg > 0 && Date.now() - lastMsg < OFFLINE_S * 1000);
     } else {
         try {
             if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
@@ -547,7 +548,7 @@ client.on('message', function (topic, payload, packet) {
                 var ts = stamp(msg, packet && packet.retain);
                 if (ts !== null) addPoint(ts, latest);
                 lastMsg = ts !== null ? ts * 1000 : Date.now();
-                if (Date.now() - lastMsg < 30000) hubOnline = true;
+                if (Date.now() - lastMsg < OFFLINE_S * 1000) hubOnline = true;
             }
             prune();
             drawCharts();
