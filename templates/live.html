@@ -61,9 +61,9 @@
 .live-v { font: 600 1.45rem var(--font-head); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .live-lvl { color: var(--muted); font-size: 0.8rem; display: flex; align-items: center; gap: 6px; min-height: 1.2em; }
 .live-lvl::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: none; }
-.lvl-good .live-v, .lvl-good .chart-now { color: var(--ok); }
-.lvl-fair .live-v, .lvl-fair .chart-now { color: var(--warn); }
-.lvl-poor .live-v, .lvl-poor .chart-now { color: var(--bad); }
+.lvl-good .live-v, .chart-now.lvl-good { color: var(--ok); }
+.lvl-fair .live-v, .chart-now.lvl-fair { color: var(--warn); }
+.lvl-poor .live-v, .chart-now.lvl-poor { color: var(--bad); }
 .lvl-good .live-lvl::before { display: block; background: var(--ok); }
 .lvl-fair .live-lvl::before { display: block; background: var(--warn); }
 .lvl-poor .live-lvl::before { display: block; background: var(--bad); }
