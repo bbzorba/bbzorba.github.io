@@ -20,9 +20,10 @@ var SERIES = [
     { key: 'co2_ppm', name: 'CO₂ level', unit: 'ppm', dec: 0, minSpan: 150,
       good: [0, 800], fair: [0, 1200], empty: [400, 1000], bandText: 'fresh air below 800 ppm',
       labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] },
-    // Living room light: the chart has no comfort band; the tile rates it for house plants (see LIGHT_LEVELS)
+    // Living room light: the tile rates it for house plants (see LIGHT_LEVELS);
+    // the chart shades the 'good' part of that table (Moderate + Bright)
     { key: 'lux', name: 'Light (living room)', unit: 'lx', dec: 0, minSpan: 20, plain: true,
-      empty: [0, 100], bandText: 'living room light' },
+      band: [500, 10000], empty: [0, 100], bandText: 'good for house plants 500–10\u202f000 lx' },
     // Living room soil moisture: one chart, one line per plant (see PLANTS)
     { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10, multi: true,
       empty: [0, 100] }
@@ -174,11 +175,31 @@ function duration(s) {
     return Math.floor(s / 86400) + ' d ' + Math.floor(s % 86400 / 3600) + ' h';
 }
 
+// Distinct OK ranges [dry, wet] of the given plant lines, in plant order
+function plantBands(lines) {
+    var seen = {}, out = [];
+    lines.forEach(function (l) {
+        var p = PLANTS[l.k], key = p.dry + '-' + p.wet;
+        if (!seen[key]) { seen[key] = 1; out.push([p.dry, p.wet]); }
+    });
+    return out;
+}
+
+// Axis [lo, hi] stretched so that band b (if any) is at least partly visible:
+// past its nearest edge by a fifth of the stretched span
+function fitBand(lo, hi, b) {
+    if (!b) return [lo, hi];
+    if (b[0] >= hi) hi = b[0] + (b[0] - lo) / 4;
+    else if (b[1] <= lo) lo = b[1] - (hi - b[1]) / 4;
+    return [lo, hi];
+}
+
 function fmtVal(i, v) { return v === null ? 'N/A' : fixed(v, SERIES[i].dec) + ' ' + SERIES[i].unit; }
 
 // 'good' | 'fair' | 'poor' and a word for the tile, or null if no value
 function level(i, v) {
     var s = SERIES[i];
+    if (v !== null && s.key === 'lux') { var t = rate(LIGHT_LEVELS, v); return [t[2], t[1]]; }
     if (v === null || s.plain) return null;
     if (v < s.fair[0]) return ['poor', s.labels[0]];
     if (v < s.good[0]) return ['fair', s.labels[1]];
@@ -574,7 +595,7 @@ function draw(c) {
     if (!W || !H) return;
     var now = Date.now() / 1000, x0 = now - DAY;
     var L = 40, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
-    var nowEl = document.getElementById('now' + c.i), vs = [], band = null, meta, shown = [], empty = '';
+    var nowEl = document.getElementById('now' + c.i), vs = [], bands = [], meta, shown = [], empty = '';
 
     if (s.multi) {
         // one line per plant with readings in the window; hidden ones are not drawn
@@ -588,7 +609,7 @@ function draw(c) {
         var plantNow = latest.slice(NB);
         if (c.hl !== null) {
             var hp = PLANTS[c.hl], hv = plantNow[c.hl], hlv = plantLevel(c.hl, hv);
-            band = [hp.dry, hp.wet];
+            bands = [[hp.dry, hp.wet]];
             nowEl.textContent = hp.name + ' ' + (hv === null ? 'N/A' : fixed(hv, 0) + ' %');
             nowEl.className = 'chart-now ' + (hlv ? 'lvl-' + hlv[0] : 'na');
             var hpts = ms.lines.filter(function (l) { return l.k === c.hl; })[0].pts.map(function (p) { return p[1]; });
@@ -598,8 +619,11 @@ function draw(c) {
             var sum = moistSummary(plantNow);
             nowEl.textContent = sum[0];
             nowEl.className = 'chart-now ' + (sum[1] ? 'lvl-' + sum[1] : 'na');
+            // no plant highlighted: shade the OK range of every plant drawn (once per distinct range)
+            bands = plantBands(shown.length ? shown : ms.lines);
             meta = ms.lines.length ? ms.lines.length + (ms.lines.length === 1 ? ' plant' : ' plants') +
-                ' · select a name to highlight it and show its OK range' : 'one line per plant';
+                ' · shaded: OK ' + bands.map(function (b) { return b[0] + '\u2060–\u2060' + b[1]; }).join(', ') + '\u00a0%' +
+                (ms.lines.length > 1 ? ' · select a name to highlight it' : '') : 'one line per plant';
         }
         renderLegend(c);
         empty = !ms.lines.length ? 'No soil readings yet' : !shown.length ? 'All plants hidden' : '';
@@ -607,7 +631,7 @@ function draw(c) {
         c.data = sortedRows().filter(function (r) { return r[0] >= x0 && r[c.i + 1] !== null; })
             .map(function (r) { return [r[0], r[c.i + 1]]; });
         vs = c.data.map(function (d) { return d[1]; });
-        band = s.plain ? null : s.good;
+        bands = s.band ? [s.band] : s.plain ? [] : [s.good];
         // Header: current value with its level, and 24 h min/max
         var lv = level(c.i, latest[c.i]);
         nowEl.textContent = fmtVal(c.i, latest[c.i]);
@@ -625,11 +649,14 @@ function draw(c) {
     var lo, hi;
     if (vs.length) {
         lo = Math.min.apply(null, vs); hi = Math.max.apply(null, vs);
-        if (band && s.multi) { lo = Math.min(lo, band[0]); hi = Math.max(hi, band[1]); }
+        if (s.multi) bands.forEach(function (b) { lo = Math.min(lo, b[0]); hi = Math.max(hi, b[1]); });
     } else {
         lo = s.empty[0]; hi = s.empty[1];
     }
     if (hi - lo < s.minSpan) { var mid = (hi + lo) / 2; lo = mid - s.minSpan / 2; hi = mid + s.minSpan / 2; }
+    // keep the optimal range in view: stretch the axis to its nearest edge
+    var fit = fitBand(lo, hi, bands[0]);
+    lo = fit[0]; hi = fit[1];
     var st = +niceStep((hi - lo) / 3).toPrecision(3);
     lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
     if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
@@ -640,9 +667,11 @@ function draw(c) {
     c.x = X; c.y = Y;
 
     var out = [];
-    // comfortable band, clipped to the plot
-    var b0 = band ? Math.max(lo, band[0]) : 0, b1 = band ? Math.min(hi, band[1]) : 0;
-    if (b1 > b0) out.push('<rect class="c-band" x="' + L + '" width="' + pw + '" y="' + Y(b1) + '" height="' + (Y(b0) - Y(b1)) + '"/>');
+    // optimal range band(s), clipped to the plot
+    bands.forEach(function (b) {
+        var b0 = Math.max(lo, b[0]), b1 = Math.min(hi, b[1]);
+        if (b1 > b0) out.push('<rect class="c-band" x="' + L + '" width="' + pw + '" y="' + Y(b1) + '" height="' + (Y(b0) - Y(b1)) + '"/>');
+    });
     // horizontal grid + y labels
     var dec = (String(st).split('.')[1] || '').length;
     for (var v = lo; v <= hi + st / 2; v += st) {
@@ -833,7 +862,7 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc };
+        marker: marker, esc: esc, plantBands: plantBands, fitBand: fitBand };
 } else {
     start();
 }

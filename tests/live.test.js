@@ -147,5 +147,14 @@ test('names are escaped; markers are plain SVG', function () {
     });
 });
 
+test('optimal-range bands stay in view, one per distinct plant range', function () {
+    assert.deepStrictEqual(L.fitBand(0, 40, [500, 10000]), [0, 625]);
+    assert.deepStrictEqual(L.fitBand(20, 24, [21, 25]), [20, 24]);
+    assert.deepStrictEqual(L.fitBand(50, 60, [10, 35]), [35 - 25 / 4, 60]);
+    assert.deepStrictEqual(L.fitBand(0, 10, undefined), [0, 10]);
+    assert.deepStrictEqual(L.plantBands([{ k: 0 }, { k: 1 }, { k: 2 }]), [[10, 35], [30, 60]]);
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
+
