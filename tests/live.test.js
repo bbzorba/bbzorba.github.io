@@ -155,10 +155,6 @@ test('optimal-range bands stay in view, one per distinct plant range', function 
     assert.deepStrictEqual(L.plantBands([{ k: 0 }, { k: 1 }, { k: 2 }]), [[10, 35], [30, 60]]);
 });
 
-console.log('\n' + (n - failed) + '/' + n + ' passed');
-process.exit(failed ? 1 : 0);
-
-
 test('lux -1 (hub: light sensor N/A) -> null, no warning, no band colour', function () {
     var warned = 0, w = console.warn; console.warn = function () { warned++; };
     var st; try { st = L.cleanState({ living_room: { online: true, lux: -1, age_s: 3, moisture: [-1, 40] } }); } finally { console.warn = w; }
@@ -169,3 +165,7 @@ test('lux -1 (hub: light sensor N/A) -> null, no warning, no band colour', funct
     assert.strictEqual(v[6], 40);
     assert.strictEqual(L.level(4, null), null);
 });
+
+console.log('\n' + (n - failed) + '/' + n + ' passed');
+process.exit(failed ? 1 : 0);
+
