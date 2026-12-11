@@ -45,10 +45,10 @@ var NB = 5;               // single-value series (SERIES[0..4]); the plants foll
 // On this scale dry potting mix reads about 5–20 % and freshly watered mix
 // 60–80 %, so: OK 10–35 %, above 35 % too wet (red, the risky side), below
 // 10 % bone dry (yellow: it copes for weeks, water soon).
-// S2..S6: unnamed for now; a generic house-plant range of 30–60 %.
+// S2 = Paçira (Pachira aquatica, money tree); S3..S6 unnamed for now; a generic house-plant range of 30–60 %.
 var PLANTS = [
     { name: 'Paşa kılıcı', dry: 10, wet: 35, dryLvl: 'fair', wetLvl: 'poor' },
-    { name: 'Plant 1', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Paçira', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
     { name: 'Plant 2', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
     { name: 'Plant 3', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
     { name: 'Plant 4', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
@@ -146,7 +146,7 @@ function cleanState(m) {
                 return v;
             }) : [];
         if (lr.moisture !== undefined && !Array.isArray(lr.moisture)) warn('living_room.moisture', 'not an array');
-        if (lr.lux !== undefined && lr.lux !== null && out.living_room.lux === null) warn('living_room.lux', lr.lux);
+        if (lr.lux !== undefined && lr.lux !== null && !(lr.lux < 0) && out.living_room.lux === null) warn('living_room.lux', lr.lux);
         if (lr.age_s !== undefined && lr.age_s !== null && out.living_room.age_s === null) warn('living_room.age_s', lr.age_s);
     }
     if (isObj(m.hub)) {

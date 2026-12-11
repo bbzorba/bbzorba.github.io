@@ -16,7 +16,7 @@ function quiet(fn) { console.warn = function () { }; try { return fn(); } finall
 test('PLANTS: 6 plants, S1 Paşa kılıcı (snake plant) is drier than the rest', function () {
     assert.strictEqual(L.NP, 6);
     assert.strictEqual(L.PLANTS[0].name, 'Paşa kılıcı');
-    assert.deepStrictEqual(L.PLANTS.slice(1).map(function (p) { return p.name; }), ['Plant 1', 'Plant 2', 'Plant 3', 'Plant 4', 'Plant 5']);
+    assert.deepStrictEqual(L.PLANTS.slice(1).map(function (p) { return p.name; }), ['Paçira', 'Plant 2', 'Plant 3', 'Plant 4', 'Plant 5']);
     L.PLANTS.slice(1).forEach(function (p) { assert.deepStrictEqual([p.dry, p.wet], [30, 60]); });
     assert.ok(L.PLANTS[0].wet < 30 + 10 && L.PLANTS[0].dry < 30, 'snake plant band must be much drier');
     assert.strictEqual(L.PLANTS[0].wetLvl, 'poor', 'too wet is the warning side for the snake plant');
@@ -61,7 +61,7 @@ test('plantTiles: one tile per entry sent, N/A for missing, named, rated by own 
     assert.strictEqual(t.length, 3);
     assert.deepStrictEqual(t[0].slice(0, 3), ['Paşa kılıcı', '22 %', 'lvl-good']);
     assert.ok(/^OK · 10–35 %$/.test(t[0][3]), t[0][3]);
-    assert.deepStrictEqual(t[1].slice(0, 3), ['Plant 1', 'N/A', 'na']);
+    assert.deepStrictEqual(t[1].slice(0, 3), ['Paçira', 'N/A', 'na']);
     assert.deepStrictEqual(t[2].slice(0, 3), ['Plant 2', '70 %', 'lvl-fair']);
     assert.strictEqual(L.plantTiles([]).length, 1, 'no entries: one N/A tile');
     assert.strictEqual(L.plantTiles(null)[0][1], 'N/A');
@@ -158,3 +158,14 @@ test('optimal-range bands stay in view, one per distinct plant range', function 
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 
+
+test('lux -1 (hub: light sensor N/A) -> null, no warning, no band colour', function () {
+    var warned = 0, w = console.warn; console.warn = function () { warned++; };
+    var st; try { st = L.cleanState({ living_room: { online: true, lux: -1, age_s: 3, moisture: [-1, 40] } }); } finally { console.warn = w; }
+    assert.strictEqual(warned, 0);
+    assert.strictEqual(st.living_room.lux, null);
+    var v = L.envValues({}, st.living_room.lux, st.living_room.moisture);
+    assert.strictEqual(v[4], null);
+    assert.strictEqual(v[6], 40);
+    assert.strictEqual(L.level(4, null), null);
+});
