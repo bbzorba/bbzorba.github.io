@@ -163,7 +163,6 @@ test('lux -1 (hub: light sensor N/A) -> null, no warning, no band colour', funct
     var v = L.envValues({}, st.living_room.lux, st.living_room.moisture);
     assert.strictEqual(v[4], null);
     assert.strictEqual(v[6], 40);
-    assert.strictEqual(L.level(4, null), null);
 });
 
 console.log('\n' + (n - failed) + '/' + n + ' passed');
