@@ -165,6 +165,55 @@ test('lux -1 (hub: light sensor N/A) -> null, no warning, no band colour', funct
     assert.strictEqual(v[6], 40);
 });
 
+test('plantSeries: active[k]=false drops a plant (N/A now) even with history', function () {
+    var rows = [[1000, null, null, null, null, null, 100, 69, null, null, null, null], [1060, null, null, null, null, null, 100, 69, null, null, null, null]];
+    assert.deepStrictEqual(L.plantSeries(rows, 0).lines.map(function (l) { return l.k; }), [0, 1]);
+    var act = [false, true, false, false, false, false];
+    var r = L.plantSeries(rows, 0, act);
+    assert.deepStrictEqual(r.lines.map(function (l) { return l.k; }), [1]);
+    assert.deepStrictEqual(r.ts, [1000, 1060]);
+});
+
+test('yDomain: axis always contains the data and rounds ticks (outdoor temp, humidity 100, pressure)', function () {
+    var S = { temp_c: { key: 'temp_c', minSpan: 2, empty: [18, 27] }, humidity: { key: 'humidity', minSpan: 6, empty: [30, 60] },
+              lux: { key: 'lux', minSpan: 20, empty: [0, 100] }, soil: { key: 'soil', multi: true, minSpan: 10, empty: [0, 100] } };
+    var cases = [[S.temp_c, [2.2, 3.1], [[21, 25]]], [S.temp_c, [-1.8, 27.4], [[21, 25]]], [S.humidity, [84, 100], [[40, 50]]],
+                 [S.humidity, [34.4, 100], [[40, 50]]], [S.lux, [0, 0], [[500, 10000]]], [S.soil, [69], [[30, 60]]], [S.soil, [100, 5], [[10, 35]]]];
+    cases.forEach(function (c) {
+        var d = L.yDomain(c[0], c[1], c[2]), lo = d[0], hi = d[1], st = d[2];
+        assert.ok(lo <= Math.min.apply(null, c[1]) && hi >= Math.max.apply(null, c[1]), JSON.stringify(c) + ' -> ' + d);
+        assert.ok(Math.abs(lo / st - Math.round(lo / st)) < 1e-9 && Math.abs(hi / st - Math.round(hi / st)) < 1e-9, 'rounded ticks ' + d);
+    });
+    assert.ok(L.yDomain(S.humidity, [84, 100], [[40, 50]])[1] <= 100);
+});
+
+test('clock: hub time ahead of the browser (browser clock 1 h behind) never plots in the future', function () {
+    var real = Date.now, base = 1.797e9 * 1000;
+    L.setSkew(0);
+    Date.now = function () { return base; };           // browser clock
+    try {
+        var hubNow = base / 1000 + 3600;               // hub 1 h ahead
+        // fresh state message: its ts is "now" and sets the skew
+        assert.strictEqual(L.stamp({ ts: hubNow }, false), hubNow);
+        assert.strictEqual(L.getSkew(), 3600);
+        // retained message with an older ts may only move the clock forward
+        L.setSkew(0);
+        L.stamp({ ts: hubNow - 20 }, true);
+        assert.strictEqual(L.getSkew(), 3580);
+        // a retained ts from yesterday does not pull the skew back
+        L.stamp({ ts: hubNow - 86000 }, true);
+        assert.strictEqual(L.getSkew(), 3580);
+        // history whose "end" is ahead of the browser clock: slots never later than hub now
+        L.setSkew(0);
+        var end = Math.floor(hubNow / 300) * 300, col = []; for (var i = 0; i < 288; i++) col.push(20);
+        L.setHistory({ step: 300, end: end, temp_c: col });
+        assert.ok(L.getSkew() >= end - base / 1000 - 1);
+        var now = base / 1000 + L.getSkew();
+        L.sortedRows().forEach(function (r) { assert.ok(r[0] <= now, 'row in the future: ' + (r[0] - now)); });
+        assert.ok(L.sortedRows().length > 280, 'history kept, not discarded as future');
+    } finally { Date.now = real; L.setSkew(0); }
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 

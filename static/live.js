@@ -79,6 +79,12 @@ var STORE_KEY_V1 = 'livelab.history.v1';  // old rows [ts, temp, hum, pres, co2,
 
 function blank() { var a = []; for (var i = 0; i < NV; i++) a.push(null); return a; }
 
+// The hub's clock is the reference for the time axis: if this browser's clock
+// is off (seen: an hour behind), hub timestamps would land in the "future".
+// skew = hub time - browser time, seconds, learned from the hub's messages.
+var skew = 0;
+function nowS() { return Date.now() / 1000 + skew; }
+
 var hubOnline = null, lastMsg = 0, latest = blank(), living = { online: false, age_s: null }, fresh = { env: false, living: false };
 
 function esc(s) {
@@ -238,7 +244,7 @@ function histValue(i, v) {
 var points = {}, hist = {}, histStep = 300, rows = null;  // slot start (s) -> [NV values]
 
 function prune() {
-    var cut = Date.now() / 1000 - DAY - histStep;
+    var cut = nowS() - DAY - histStep;
     for (var k in points) if (+k < cut) delete points[k];
     for (var h in hist) if (+h < cut) delete hist[h];
     rows = null;
@@ -262,8 +268,9 @@ function sortedRows() {
         rows = live;
         for (var h in hist) {
             var b = +h;
-            // an average over [b, b + step) is plotted at the middle of its slot
-            if (!hasLive(keys, b, b + histStep)) rows.push([b + histStep / 2].concat(hist[h]));
+            // an average over [b, b + step) is plotted at the middle of its slot,
+            // but never later than now (the newest slot is still running)
+            if (!hasLive(keys, b, b + histStep)) rows.push([Math.min(b + histStep / 2, nowS())].concat(hist[h]));
         }
         rows.sort(function (a, b) { return a[0] - b[0]; });
     }
@@ -313,8 +320,15 @@ function saveStore() {
 function stamp(state, retained) {
     var ts = num(state.ts) || 0;
     if (ts > 1e12) ts /= 1000;
-    if (ts > 1.6e9 && ts < Date.now() / 1000 + 600) return ts;
-    return retained ? null : Date.now() / 1000;
+    if (ts > 1.6e9) {
+        var d = ts - Date.now() / 1000;
+        // a fresh message is the hub's "now": learn the clock difference from it.
+        // A retained one may be old, so it can only move the clock forward.
+        if (!retained && Math.abs(d) < DAY) skew = d;
+        else if (retained && d > skew && d < DAY) skew = d;
+        if (ts < nowS() + 600) return ts;
+    }
+    return retained ? null : nowS();
 }
 
 // History column of plant k, or null if the message has none. Accepted
@@ -348,24 +362,31 @@ function parseHistory(h) {
             (next[b] || (next[b] = blank()))[i] = val;
         });
     }
-    return { step: step, slots: next };
+    return { step: step, end: end, slots: next };
 }
 
 function setHistory(h) {
     var r = parseHistory(h);
     if (!r) return;
     hist = r.slots; histStep = r.step;
+    // the newest slot starts at "end" on the hub's clock, so "end" in the
+    // browser's future means the browser clock is behind (never the reverse:
+    // an old history says nothing about the clock)
+    var d = r.end - Date.now() / 1000;
+    if (d > skew && d < DAY) skew = d;
     prune();
 }
 
 // Chart data for the plants: the lines of the plants with at least one
 // reading at or after x0 (others are left out), and every time any of them
-// has a reading. rows: sorted [ts, NV values].
-function plantSeries(rows, x0) {
+// has a reading. rows: sorted [ts, NV values]. active (optional): per plant,
+// false = leave its line out (the plant reports N/A now).
+function plantSeries(rows, x0, active) {
     var lines = PLANTS.map(function (p, k) { return { k: k, pts: [] }; });
     rows.forEach(function (r) {
         if (r[0] < x0) return;
         for (var k = 0; k < NP; k++) {
+            if (active && !active[k]) continue;
             var v = r[1 + NB + k];
             if (v !== null && v !== undefined) lines[k].pts.push([r[0], v]);
         }
@@ -590,16 +611,42 @@ function renderLegend(c) {
     }).join('');
 }
 
+// Y axis [lo, hi, tick step] for a chart: always contains the data (vs) and,
+// where it is part of the picture, the optimal band(s); rounded ticks.
+function yDomain(s, vs, bands) {
+    var lo, hi;
+    if (vs.length) {
+        lo = Math.min.apply(null, vs); hi = Math.max.apply(null, vs);
+        if (s.multi) bands.forEach(function (b) { lo = Math.min(lo, b[0]); hi = Math.max(hi, b[1]); });
+    } else {
+        lo = s.empty[0]; hi = s.empty[1];
+    }
+    if (hi - lo < s.minSpan) { var mid = (hi + lo) / 2; lo = mid - s.minSpan / 2; hi = mid + s.minSpan / 2; }
+    // keep the optimal range in view: stretch the axis to its nearest edge
+    var fit = fitBand(lo, hi, bands[0]);
+    lo = fit[0]; hi = fit[1];
+    var st = +niceStep((hi - lo) / 3).toPrecision(3);
+    lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+    // physical limits (never cut the data: it is inside them)
+    if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
+    if (s.key === 'humidity') hi = Math.min(100, hi);
+    if (s.key === 'lux') lo = 0;
+    if (s.multi) { lo = Math.max(0, lo); hi = Math.min(100, hi); }
+    return [lo, hi, st];
+}
+
 function draw(c) {
     var s = SERIES[c.i], W = c.el.clientWidth, H = c.el.clientHeight;
     if (!W || !H) return;
-    var now = Date.now() / 1000, x0 = now - DAY;
+    var now = nowS(), x0 = now - DAY;
     var L = 40, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
     var nowEl = document.getElementById('now' + c.i), vs = [], bands = [], meta, shown = [], empty = '';
 
     if (s.multi) {
         // one line per plant with readings in the window; hidden ones are not drawn
-        var ms = plantSeries(sortedRows(), x0);
+        // living room online and a plant N/A now (no sensor): its old history is not shown
+        var active = living.online ? latest.slice(NB).map(function (v) { return v !== null; }) : null;
+        var ms = plantSeries(sortedRows(), x0, active);
         c.lines = ms.lines;
         if (c.hl !== null && !ms.lines.some(function (l) { return l.k === c.hl; })) c.hl = null;
         shown = ms.lines.filter(function (l) { return !c.hidden[l.k]; });
@@ -628,7 +675,9 @@ function draw(c) {
         renderLegend(c);
         empty = !ms.lines.length ? 'No soil readings yet' : !shown.length ? 'All plants hidden' : '';
     } else {
-        c.data = sortedRows().filter(function (r) { return r[0] >= x0 && r[c.i + 1] !== null; })
+        // light: living room online but the sensor N/A now: the old zeros are not shown
+        var noLight = s.key === 'lux' && living.online && latest[4] === null;
+        c.data = noLight ? [] : sortedRows().filter(function (r) { return r[0] >= x0 && r[0] <= now && r[c.i + 1] !== null; })
             .map(function (r) { return [r[0], r[c.i + 1]]; });
         vs = c.data.map(function (d) { return d[1]; });
         bands = s.band ? [s.band] : s.plain ? [] : [s.good];
@@ -641,27 +690,11 @@ function draw(c) {
             meta = 'min ' + fixed(Math.min.apply(null, vs), s.dec) + ' · max ' + fixed(Math.max.apply(null, vs), s.dec) +
                 ' ' + s.unit + ' · ' + s.bandText;
         else
-            empty = s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? 'No light readings yet' : 'Collecting readings…';
+            empty = s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? (living.online ? 'Light sensor not available' : 'No light readings yet') : 'Collecting readings…';
     }
     document.getElementById('meta' + c.i).textContent = meta;
 
-    // Y domain from the data, padded, with a minimum span so noise stays flat
-    var lo, hi;
-    if (vs.length) {
-        lo = Math.min.apply(null, vs); hi = Math.max.apply(null, vs);
-        if (s.multi) bands.forEach(function (b) { lo = Math.min(lo, b[0]); hi = Math.max(hi, b[1]); });
-    } else {
-        lo = s.empty[0]; hi = s.empty[1];
-    }
-    if (hi - lo < s.minSpan) { var mid = (hi + lo) / 2; lo = mid - s.minSpan / 2; hi = mid + s.minSpan / 2; }
-    // keep the optimal range in view: stretch the axis to its nearest edge
-    var fit = fitBand(lo, hi, bands[0]);
-    lo = fit[0]; hi = fit[1];
-    var st = +niceStep((hi - lo) / 3).toPrecision(3);
-    lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
-    if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
-    if (s.key === 'lux') lo = 0;
-    if (s.multi) { lo = Math.max(0, lo); hi = Math.min(100, hi); }
+    var dom = yDomain(s, vs, bands), lo = dom[0], hi = dom[1], st = dom[2];
     var X = function (t) { return L + (t - x0) / DAY * pw; };
     var Y = function (v) { return T + (1 - (v - lo) / (hi - lo)) * ph; };
     c.x = X; c.y = Y;
@@ -689,6 +722,9 @@ function draw(c) {
     }
     out.push('<line class="c-axis" x1="' + L + '" x2="' + (L + pw) + '" y1="' + (T + ph) + '" y2="' + (T + ph) + '"/>');
 
+    // lines and markers never leave the plot area (a little room for the markers)
+    var P = 5;
+    out.push('<clipPath id="clip' + c.i + '"><rect x="' + (L - P) + '" y="' + (T - P) + '" width="' + (pw + 2 * P) + '" height="' + (ph + 2 * P) + '"/></clipPath><g clip-path="url(#clip' + c.i + ')">');
     if (s.multi && shown.length) {
         // highlighted line last, so it is drawn on top
         shown.slice().sort(function (a, b) { return (a.k === c.hl) - (b.k === c.hl); }).forEach(function (l) {
@@ -703,7 +739,9 @@ function draw(c) {
         isolated(c.data).forEach(function (p) { out.push('<circle class="c-dot" r="2.5" cx="' + X(p[0]) + '" cy="' + Y(p[1]) + '"/>'); });
         var last = c.data[c.data.length - 1];
         out.push('<circle class="c-dot" r="4" cx="' + X(last[0]) + '" cy="' + Y(last[1]) + '"/>');
-    } else {
+    }
+    out.push('</g>');
+    if (!(s.multi ? shown.length : c.data.length)) {
         out.push('<text class="c-empty" x="' + (L + pw / 2) + '" y="' + (T + ph / 2 + 4) + '" text-anchor="middle">' + esc(empty) + '</text>');
     }
     out.push('<g class="c-hover" style="display:none"><line class="c-cross" y1="' + T + '" y2="' + (T + ph) + '"/>' +
@@ -724,7 +762,7 @@ function nearest(c, t) { return nearestIn(c.data, t); }
 function point(c, ev) {
     if (!c.data.length || !c.x) return;
     var r = c.el.getBoundingClientRect(), W = c.el.clientWidth, L = 40, R = 8;
-    var t = Date.now() / 1000 - DAY + (ev.clientX - r.left - L) / (W - L - R) * DAY;
+    var t = nowS() - DAY + (ev.clientX - r.left - L) / (W - L - R) * DAY;
     show(c, nearest(c, t));
 }
 
@@ -837,7 +875,7 @@ function start() {
                     render(msg);
                     var ts = stamp(msg, packet && packet.retain);
                     if (ts !== null) addPoint(ts, latest);
-                    lastMsg = ts !== null ? ts * 1000 : Date.now();
+                    lastMsg = ts !== null ? (ts - skew) * 1000 : Date.now();
                     if (Date.now() - lastMsg < OFFLINE_S * 1000) hubOnline = true;
                 }
                 prune();
@@ -862,7 +900,8 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, plantBands: plantBands, fitBand: fitBand };
+        marker: marker, esc: esc, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
+        getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
 } else {
     start();
 }
