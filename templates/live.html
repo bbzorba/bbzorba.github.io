@@ -15,7 +15,20 @@
 </p>
 <p class="live-status"><span id="dot" class="live-dot"></span> <span id="status">Connecting…</span></p>
 
-<div id="cards">
+<div class="live-tabs" role="tablist" aria-label="Live Lab views">
+    <button type="button" role="tab" id="tab-home" aria-controls="cards" aria-selected="true">🏠 Home</button>
+    <button type="button" role="tab" id="tab-rover" aria-controls="rover-panel" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
+</div>
+
+<div id="rover-panel" role="tabpanel" aria-labelledby="tab-rover" hidden>
+    <p class="muted">My NXP FRDM i.MX 8M Plus board: Linux on the Cortex-A53s, ArduPilot on the Cortex-M7.
+        It reports to the hub every 60 seconds; flight data (GPS, attitude, battery) comes from the M7
+        over MAVLink and shows N/A while the M7 is not running.
+        <span id="badge-rover" class="live-badge off">Offline</span></p>
+    <div id="rover" class="live-rover"></div>
+</div>
+
+<div id="cards" role="tabpanel" aria-labelledby="tab-home">
     <div class="live-top">
         <section class="live-card">
             <h3>🌡️ Bedroom <span id="badge-env" class="live-badge off">Offline</span></h3>
@@ -48,6 +61,13 @@
 
 <style>
 .live-status { font-weight: 500; }
+.live-tabs { display: flex; gap: 8px; margin: 8px 0 4px; border-bottom: 1px solid var(--line); }
+.live-tabs button { font: 600 0.95rem var(--font); color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 14px; cursor: pointer; margin-bottom: -1px; }
+.live-tabs button[aria-selected="true"] { color: var(--text, inherit); border-bottom-color: var(--accent, var(--ok)); }
+.live-tabs button:focus-visible { outline: 2px solid var(--accent, var(--ok)); outline-offset: 2px; }
+.live-rover { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+.live-rover .live-card:last-child { grid-column: 1 / -1; }
+@media (max-width: 720px) { .live-rover { grid-template-columns: 1fr; } }
 .live-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
 .live-dot.on { background: var(--ok); box-shadow: 0 0 0 4px rgba(46, 158, 79, .18); }
 .live-dot.off { background: var(--bad); }

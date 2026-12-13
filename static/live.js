@@ -102,7 +102,7 @@ function blank() { var a = []; for (var i = 0; i < NV; i++) a.push(null); return
 var skew = 0;
 function nowS() { return Date.now() / 1000 + skew; }
 
-var hubOnline = null, lastMsg = 0, latest = blank(), living = { online: false, age_s: null }, fresh = { env: false, living: false };
+var hubOnline = null, lastMsg = 0, latest = blank(), living = { online: false, age_s: null }, fresh = { env: false, living: false, rover: false };
 
 function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
@@ -184,7 +184,7 @@ function cleanState(m) {
     if (isObj(m.nodes) && Array.isArray(m.nodes.nodes)) {
         out.nodes = { nodes: m.nodes.nodes.slice(0, 16).filter(isObj).map(function (n) {
             return {
-                model: text(n.model, 64), online: n.online === true,
+                id: text(n.id, 32), model: text(n.model, 64), online: n.online === true,
                 sensors: (Array.isArray(n.sensors) ? n.sensors.slice(0, 32) : []).filter(isObj)
                     .map(function (x) { return { name: text(x.name, 48), unit: text(x.unit, 16), value: ranged(x.value, -1e9, 1e9) }; })
                     .filter(function (x) { return x.value !== null; })
@@ -501,7 +501,15 @@ function render(state) {
         ['Uptime', num(h.uptime_s) === null ? 'N/A' : duration(h.uptime_s)]
     ]);
     var nodes = (state.nodes && state.nodes.nodes) || [];
-    document.getElementById('nodes').innerHTML = nodes.map(function (n) {
+    var rover = nodes.filter(isRover)[0] || null;
+    fresh.rover = !!(rover && rover.online);
+    var rp = document.getElementById('rover');
+    if (rp) {
+        rp.innerHTML = roverGroups(rover).map(function (g) {
+            return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(g[1]) + '</div></section>';
+        }).join('');
+    }
+    document.getElementById('nodes').innerHTML = nodes.filter(function (n) { return !isRover(n); }).map(function (n) {
         return '<section class="live-card' + (n.online ? '' : ' stale') + '"><h3>🖥️ ' + esc(n.model) +
             (n.online ? '' : ' <small>(offline)</small>') + '</h3><div class="live-grid">' +
             tiles(n.sensors.map(function (s) {
@@ -509,6 +517,81 @@ function render(state) {
                 return [s.name, v + (s.unit ? ' ' + s.unit : '')];
             })) + '</div></section>';
     }).join('');
+}
+
+/* ---------- Drone/Rover node (i.MX 8M Plus, ArduPilot on its Cortex-M7) ---------- */
+
+// The i.MX board reports through the hub's /api/node: Linux values plus the M7's
+// MAVLink values (sent only while the M7 answers). See home_hub_node on the board.
+function isRover(n) {
+    return !!n && (/imx8mplus/i.test(n.model || '') || /imx8mp/i.test(n.id || '') ||
+        (n.sensors || []).some(function (s) { return s.name === 'M7 online'; }));
+}
+
+var GPS_FIX = ['No GPS', 'No fix', '2D fix', '3D fix', 'DGPS', 'RTK float', 'RTK fixed'];
+
+// [[group title, tiles]] for the Drone/Rover tab; N/A where a value is missing
+function roverGroups(n) {
+    var v = {}, online = !!(n && n.online);
+    ((n && n.sensors) || []).forEach(function (s) { v[s.name] = s.value; });
+    function get(k) { return online && num(v[k]) !== null ? v[k] : null; }
+    var m7 = get('M7 online'), age = get('M7 data age'), fc = m7 === 1;
+    var why = !online ? 'node offline' : fc ? '' : 'no data from the M7';
+    function t(name, val, fmt, d) {
+        if (!fc && name !== null && d !== 'board') val = null;   // MAVLink values only while the M7 runs
+        return [name, val === null ? 'N/A' : fmt(val), val === null ? 'na' : '', val === null ? (d === 'board' ? 'not available' : why || 'not available') : undefined];
+    }
+    function u(unit, dec) { return function (x) { return fixed(x, dec) + (unit ? ' ' + unit : ''); }; }
+    var fcTile = !online ? ['Flight controller (M7)', 'N/A', 'na', 'node offline']
+        : fc ? ['Flight controller (M7)', 'Running', 'lvl-good', 'ArduPilot · data ' + fixed(age === null ? 0 : age, 0) + ' s old']
+        : ['Flight controller (M7)', 'Not responding', 'lvl-poor', age === null || age < 0 ? 'no data since boot' : 'last data ' + duration(age) + ' ago'];
+    var bad = get('Sensors unhealthy');
+    var health = !fc ? ['Sensor health', 'N/A', 'na', why || 'not available']
+        : bad === null ? ['Sensor health', 'N/A', 'na', 'not available']
+        : bad === 0 ? ['Sensor health', 'All OK', 'lvl-good', 'ArduPilot self-check']
+        : ['Sensor health', 'Fault', 'lvl-poor', 'unhealthy mask 0x' + (bad >>> 0).toString(16)];
+    var fix = get('GPS fix');
+    return [
+        ['🛰️ Flight controller', [fcTile, health]],
+        ['📍 Position', [
+            t('GPS fix', fix, function (x) { return GPS_FIX[x] || 'Type ' + x; }),
+            t('GPS satellites', get('GPS satellites'), u('', 0)),
+            t('Altitude', get('Altitude'), u('m', 1)),
+            t('Air pressure', get('Pressure'), u('hPa', 1))]],
+        ['🧭 Attitude', [
+            t('Roll', get('Roll'), u('°', 1)),
+            t('Pitch', get('Pitch'), u('°', 1)),
+            t('Heading (yaw)', get('Yaw'), u('°', 0))]],
+        ['🔋 Power', [
+            t('Battery voltage', get('Battery voltage'), u('V', 2)),
+            t('Battery current', get('Battery current'), u('A', 2)),
+            t('Battery power', get('Battery power'), u('W', 1))]],
+        ['🖥️ Board (i.MX 8M Plus, Linux)', [
+            t('CPU temperature', get('CPU temperature'), u('°C', 0), 'board'),
+            t('Wi-Fi signal', get('Wi-Fi RSSI'), u('dBm', 0), 'board'),
+            t('Uptime', get('Board uptime'), function (x) { return duration(x * 60); }, 'board')]]
+    ];
+}
+
+function showTab(name) {
+    var rover = name === 'rover';
+    document.getElementById('cards').hidden = rover;
+    document.getElementById('rover-panel').hidden = !rover;
+    ['home', 'rover'].forEach(function (k) {
+        var b = document.getElementById('tab-' + k);
+        b.setAttribute('aria-selected', String(k === name));
+        b.tabIndex = k === name ? 0 : -1;
+    });
+}
+
+function initTabs() {
+    ['home', 'rover'].forEach(function (k) {
+        document.getElementById('tab-' + k).addEventListener('click', function () {
+            showTab(k);
+            history.replaceState(null, '', k === 'rover' ? '#rover' : location.pathname);
+        });
+    });
+    showTab(location.hash === '#rover' ? 'rover' : 'home');
 }
 
 /* ---------- charts (plain SVG, one per room value; one for all plants) ---------- */
@@ -853,6 +936,7 @@ function showStatus() {
     setBadge('badge-env', live && fresh.env);
     setBadge('badge-living', live && fresh.living);
     setBadge('badge-hub', live);
+    setBadge('badge-rover', live && fresh.rover);
     if (hubOnline === false) {
         dot.className = 'live-dot off';
         st.textContent = 'Hub is offline. Showing its last readings.';
@@ -868,6 +952,7 @@ function showStatus() {
 /* ---------- start ---------- */
 
 function start() {
+    initTabs();
     loadStore();
     render({});
     buildCharts();
@@ -921,7 +1006,7 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, signalTile: signalTile, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
+        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
 } else {
     start();

@@ -235,6 +235,45 @@ test('clock: hub time ahead of the browser (browser clock 1 h behind) never plot
     } finally { Date.now = real; L.setSkew(0); }
 });
 
+test('Drone/Rover: i.MX node found, M7 values only while the M7 runs, N/A otherwise', function () {
+    var st = L.cleanState({ nodes: { nodes: [{ id: 'imx8mp-lpddr4-frdm', model: 'NXP FRDM-IMX8MPLUS', online: true, sensors: [
+        { name: 'M7 online', value: 1, unit: '' }, { name: 'M7 data age', value: 0.4, unit: 's' },
+        { name: 'CPU temperature', value: 43, unit: '°C' }, { name: 'Wi-Fi RSSI', value: -71, unit: 'dBm' },
+        { name: 'GPS fix', value: 3, unit: '' }, { name: 'GPS satellites', value: 9, unit: '' },
+        { name: 'Altitude', value: 512.34, unit: 'm' }, { name: 'Roll', value: -1.25, unit: '°' },
+        { name: 'Yaw', value: 271.6, unit: '°' }, { name: 'Battery voltage', value: 12.37, unit: 'V' },
+        { name: 'Sensors unhealthy', value: 0, unit: 'mask' }, { name: 'Board uptime', value: 31.4, unit: 'min' }] },
+        { id: 'other', model: 'Raspberry Pi', online: true, sensors: [] }] } });
+    var ns = st.nodes.nodes;
+    assert.ok(L.isRover(ns[0])); assert.ok(!L.isRover(ns[1]));
+    function tile(g, name) { var x = null; g.forEach(function (gr) { gr[1].forEach(function (t) { if (t[0] === name) x = t; }); }); return x; }
+    var g = L.roverGroups(ns[0]);
+    assert.strictEqual(g.length, 5);
+    assert.strictEqual(tile(g, 'Flight controller (M7)')[1], 'Running');
+    assert.strictEqual(tile(g, 'Sensor health')[1], 'All OK');
+    assert.strictEqual(tile(g, 'GPS fix')[1], '3D fix');
+    assert.strictEqual(tile(g, 'Altitude')[1], '512.3 m');
+    assert.strictEqual(tile(g, 'Heading (yaw)')[1], '272 °');
+    assert.strictEqual(tile(g, 'Battery voltage')[1], '12.37 V');
+    assert.strictEqual(tile(g, 'Pitch')[1], 'N/A');
+    assert.strictEqual(tile(g, 'Uptime')[1], '31 min');
+    // M7 frozen (as now): flight values N/A with the reason, board values still shown
+    ns[0].sensors[0].value = 0; ns[0].sensors[1].value = 1206.1;
+    g = L.roverGroups(ns[0]);
+    assert.strictEqual(tile(g, 'Flight controller (M7)')[1], 'Not responding');
+    assert.strictEqual(tile(g, 'Flight controller (M7)')[3], 'last data 20 min ago');
+    assert.strictEqual(tile(g, 'GPS fix')[1], 'N/A');
+    assert.strictEqual(tile(g, 'GPS fix')[3], 'no data from the M7');
+    assert.strictEqual(tile(g, 'CPU temperature')[1], '43 °C');
+    assert.strictEqual(tile(g, 'Wi-Fi signal')[1], '-71 dBm');
+    // node offline or absent: everything N/A
+    ns[0].online = false;
+    assert.ok(L.roverGroups(ns[0]).every(function (gr) { return gr[1].every(function (t) { return t[1] === 'N/A'; }); }));
+    assert.ok(L.roverGroups(null).every(function (gr) { return gr[1].every(function (t) { return t[1] === 'N/A'; }); }));
+    // names/units from the hub are escaped (tiles() escapes the strings)
+    assert.ok(L.esc('<b>').indexOf('<') < 0);
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 
