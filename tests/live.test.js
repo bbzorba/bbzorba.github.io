@@ -13,11 +13,13 @@ function test(name, fn) {
 var origWarn = console.warn;
 function quiet(fn) { console.warn = function () { }; try { return fn(); } finally { console.warn = origWarn; } }
 
-test('PLANTS: 6 plants, S1 Paşa kılıcı (snake plant) is drier than the rest', function () {
+test('PLANTS: 6 plants (English names), S1 Snake Plant is drier than the rest', function () {
     assert.strictEqual(L.NP, 6);
-    assert.strictEqual(L.PLANTS[0].name, 'Paşa kılıcı');
-    assert.deepStrictEqual(L.PLANTS.slice(1).map(function (p) { return p.name; }), ['Paçira', 'Plant 2', 'Plant 3', 'Plant 4', 'Plant 5']);
-    L.PLANTS.slice(1).forEach(function (p) { assert.deepStrictEqual([p.dry, p.wet], [30, 60]); });
+    assert.deepStrictEqual(L.PLANTS.map(function (p) { return p.name; }),
+        ['Snake Plant', 'Money Tree', 'Peace Lily', 'Monstera', 'Plant 4', 'Plant 5']);
+    assert.deepStrictEqual([L.PLANTS[2].dry, L.PLANTS[2].wet, L.PLANTS[2].dryLvl], [40, 70, 'poor'], 'Peace Lily: moist, dry = red');
+    assert.deepStrictEqual([L.PLANTS[3].dry, L.PLANTS[3].wet, L.PLANTS[3].wetLvl], [25, 55, 'poor'], 'Monstera: wet = red');
+    [1, 4, 5].forEach(function (i) { assert.deepStrictEqual([L.PLANTS[i].dry, L.PLANTS[i].wet], [30, 60]); });
     assert.ok(L.PLANTS[0].wet < 30 + 10 && L.PLANTS[0].dry < 30, 'snake plant band must be much drier');
     assert.strictEqual(L.PLANTS[0].wetLvl, 'poor', 'too wet is the warning side for the snake plant');
 });
@@ -59,10 +61,11 @@ test('cleanState: moisture sanitised and cut to 6 entries', function () {
 test('plantTiles: one tile per entry sent, N/A for missing, named, rated by own range', function () {
     var t = L.plantTiles([22, null, 70]);
     assert.strictEqual(t.length, 3);
-    assert.deepStrictEqual(t[0].slice(0, 3), ['Paşa kılıcı', '22 %', 'lvl-good']);
+    assert.deepStrictEqual(t[0].slice(0, 3), ['Snake Plant', '22 %', 'lvl-good']);
     assert.ok(/^OK · 10–35 %$/.test(t[0][3]), t[0][3]);
-    assert.deepStrictEqual(t[1].slice(0, 3), ['Paçira', 'N/A', 'na']);
-    assert.deepStrictEqual(t[2].slice(0, 3), ['Plant 2', '70 %', 'lvl-fair']);
+    assert.deepStrictEqual(t[1].slice(0, 3), ['Money Tree', 'N/A', 'na']);
+    assert.deepStrictEqual(t[2].slice(0, 3), ['Peace Lily', '70 %', 'lvl-good']);
+    assert.deepStrictEqual(L.plantTiles([null, null, 39])[2].slice(1, 3), ['39 %', 'lvl-poor'], 'Peace Lily dry = red');
     assert.strictEqual(L.plantTiles([]).length, 1, 'no entries: one N/A tile');
     assert.strictEqual(L.plantTiles(null)[0][1], 'N/A');
     assert.strictEqual(L.plantTiles([1, 2, 3, 4, 5, 6, 7, 8]).length, 6, 'max 6');
@@ -136,8 +139,26 @@ test('moistSummary: header text and level', function () {
     assert.deepStrictEqual(L.moistSummary([null, null, null, null, null, null]), ['N/A', null]);
     assert.deepStrictEqual(L.moistSummary([20, 45, null, null, null, null]), ['All OK', 'good']);
     assert.deepStrictEqual(L.moistSummary([50, 45, null, null, null, null]), ['1 wet', 'poor']);
-    assert.deepStrictEqual(L.moistSummary([20, 10, 70, null, null, null]), ['1 dry · 1 wet', 'poor']);
-    assert.deepStrictEqual(L.moistSummary([20, 45, 70, null, null, null]), ['1 wet', 'fair']);
+    assert.deepStrictEqual(L.moistSummary([20, 10, 75, null, null, null]), ['1 dry · 1 wet', 'poor']);
+    assert.deepStrictEqual(L.moistSummary([20, 45, 75, null, null, null]), ['1 wet', 'fair']);
+});
+
+test('signalTile: node Bluetooth RSSI as the hub receives it', function () {
+    assert.deepStrictEqual(L.signalTile(-60), ['Bluetooth signal', '-60 dBm', 'lvl-good', 'Good']);
+    assert.deepStrictEqual(L.signalTile(-78).slice(2), ['lvl-fair', 'Fair']);
+    assert.deepStrictEqual(L.signalTile(-92).slice(1, 4), ['-92 dBm', 'lvl-poor', 'Weak']);
+    [0, null, undefined, 5, -200, 'x'].forEach(function (v) { assert.deepStrictEqual(L.signalTile(v).slice(1, 3), ['N/A', 'na'], String(v)); });
+    var st = quiet(function () { return L.cleanState({ living_room: { online: true, rssi: -81, moisture: [] } }); });
+    assert.strictEqual(st.living_room.rssi, -81);
+    st = quiet(function () { return L.cleanState({ living_room: { online: true, rssi: 0, moisture: [] } }); });
+    assert.strictEqual(st.living_room.rssi, null, '0 = unknown');
+});
+
+test('cleanState: hub RAM in use (ram_pct) kept, out of range dropped', function () {
+    var st = quiet(function () { return L.cleanState({ hub: { cpu_load_pct: 1.5, ram_pct: 41.2 } }); });
+    assert.strictEqual(st.hub.ram_pct, 41.2);
+    st = quiet(function () { return L.cleanState({ hub: { ram_pct: 140 } }); });
+    assert.strictEqual(st.hub.ram_pct, null);
 });
 
 test('names are escaped; markers are plain SVG', function () {
@@ -152,7 +173,7 @@ test('optimal-range bands stay in view, one per distinct plant range', function 
     assert.deepStrictEqual(L.fitBand(20, 24, [21, 25]), [20, 24]);
     assert.deepStrictEqual(L.fitBand(50, 60, [10, 35]), [35 - 25 / 4, 60]);
     assert.deepStrictEqual(L.fitBand(0, 10, undefined), [0, 10]);
-    assert.deepStrictEqual(L.plantBands([{ k: 0 }, { k: 1 }, { k: 2 }]), [[10, 35], [30, 60]]);
+    assert.deepStrictEqual(L.plantBands([{ k: 0 }, { k: 1 }, { k: 4 }]), [[10, 35], [30, 60]]);
 });
 
 test('lux -1 (hub: light sensor N/A) -> null, no warning, no band colour', function () {

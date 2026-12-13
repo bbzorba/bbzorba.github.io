@@ -36,7 +36,7 @@ var NB = 5;               // single-value series (SERIES[0..4]); the plants foll
 // dry..wet; below it is 'Dry', above it 'Wet'. dryLvl/wetLvl say how bad each
 // side is: 'poor' = red, 'fair' = yellow.
 //
-// S1 Paşa kılıcı = snake plant, Dracaena (formerly Sansevieria) trifasciata.
+// S1 Snake Plant, Dracaena (formerly Sansevieria) trifasciata.
 // A succulent: let the soil dry out (almost) completely between waterings;
 // too much water, or standing in water, rots the roots. Sources:
 //   RHS, How to grow sansevieria: https://www.rhs.org.uk/plants/sansevieria/growing-guide
@@ -45,12 +45,23 @@ var NB = 5;               // single-value series (SERIES[0..4]); the plants foll
 // On this scale dry potting mix reads about 5–20 % and freshly watered mix
 // 60–80 %, so: OK 10–35 %, above 35 % too wet (red, the risky side), below
 // 10 % bone dry (yellow: it copes for weeks, water soon).
-// S2 = Paçira (Pachira aquatica, money tree); S3..S6 unnamed for now; a generic house-plant range of 30–60 %.
+// S2 Money Tree (Pachira aquatica): a generic house-plant range of 30–60 %.
+// S3 Peace Lily (Spathiphyllum): keep evenly moist, never soggy; water when the
+// top 1–2 inches (2.5–5 cm) are dry; it wilts fast when dry. Sources:
+//   NC State Extension plant toolbox: https://plants.ces.ncsu.edu/plants/spathiphyllum/
+//   Ask Extension (NC): https://ask.extension.org/kb/faq.php?id=922140
+//   Clemson HGIC, Peace lily: https://hgic.clemson.edu/factsheet/peace-lily/
+// -> OK 40–70 %, dry side red (wilting), wet side yellow (fine just after watering).
+// S4 Monstera (Monstera deliciosa): let the top 2–3 inches (5–8 cm) dry between
+// waterings, prone to root rot when kept wet. Source:
+//   UConn Home & Garden Education Center: https://homegarden.cahnr.uconn.edu/factsheets/monstera-deliciosa
+// -> OK 25–55 %, too wet red (rot), too dry yellow (copes, water soon).
+// S5, S6 unnamed for now: generic 30–60 %.
 var PLANTS = [
-    { name: 'Paşa kılıcı', dry: 10, wet: 35, dryLvl: 'fair', wetLvl: 'poor' },
-    { name: 'Paçira', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
-    { name: 'Plant 2', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
-    { name: 'Plant 3', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Snake Plant', dry: 10, wet: 35, dryLvl: 'fair', wetLvl: 'poor' },
+    { name: 'Money Tree', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Peace Lily', dry: 40, wet: 70, dryLvl: 'poor', wetLvl: 'fair' },
+    { name: 'Monstera', dry: 25, wet: 55, dryLvl: 'fair', wetLvl: 'poor' },
     { name: 'Plant 4', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' },
     { name: 'Plant 5', dry: 30, wet: 60, dryLvl: 'poor', wetLvl: 'fair' }
 ];
@@ -63,6 +74,12 @@ var MARKS = ['circle', 'square', 'triangle', 'diamond', 'down', 'cross'];
 // Plant-friendly ratings for the living-room light tile: [upper bound (exclusive), word, level].
 var LIGHT_LEVELS = [[50, 'Dark', 'poor'], [500, 'Dim', 'fair'], [2000, 'Moderate', 'good'],
                     [10000, 'Bright', 'good'], [Infinity, 'Very bright', 'fair']];
+// Bluetooth signal of the living-room node as the hub receives it (dBm; hub sends 0 = unknown).
+var BLE_LEVELS = [[-85, 'Weak', 'poor'], [-70, 'Fair', 'fair'], [Infinity, 'Good', 'good']];
+function signalTile(rssi) {
+    var v = ranged(rssi, -127, -1), r = v === null ? null : rate(BLE_LEVELS, v);
+    return ['Bluetooth signal', v === null ? 'N/A' : v + ' dBm', r ? 'lvl-' + r[2] : 'na', r ? r[1] : 'not available'];
+}
 function rate(table, v) {
     for (var i = 0; i < table.length; i++) if (v < table[i][0]) return table[i];
     return table[table.length - 1];
@@ -142,7 +159,8 @@ function cleanState(m) {
         var lr = m.living_room;
         if (typeof lr.online !== 'boolean') warn('living_room.online', lr.online);
         out.living_room = {
-            online: lr.online === true, lux: ranged(lr.lux, 0, 100000), age_s: ranged(lr.age_s, 0, 1e7)
+            online: lr.online === true, lux: ranged(lr.lux, 0, 100000), age_s: ranged(lr.age_s, 0, 1e7),
+            rssi: ranged(lr.rssi, -127, -1)   // dBm; 0 / missing = unknown
         };
         // soil moisture percent per sensor (S1..S6); 0..100, anything else (-1, 255) = no reading
         out.living_room.moisture = Array.isArray(lr.moisture)
@@ -159,6 +177,7 @@ function cleanState(m) {
         var h = m.hub;
         out.hub = {
             chip_temp_c: ranged(h.chip_temp_c, -60, 200), cpu_load_pct: ranged(h.cpu_load_pct, 0, 100),
+            ram_pct: ranged(h.ram_pct, 0, 100),   // RAM in use (system heap), %
             rssi: ranged(h.rssi, -150, 0), uptime_s: ranged(h.uptime_s, 0, 1e10)
         };
     }
@@ -470,12 +489,14 @@ function render(state) {
     var rows = [];
     var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
     rows.push(['Light', lx === null ? 'N/A' : fmtVal(4, lx), lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']);
-    document.getElementById('living').innerHTML = tiles(rows.concat(plantTiles(lr && lr.online ? lr.moisture : null)));
+    document.getElementById('living').innerHTML = tiles(rows.concat(plantTiles(lr && lr.online ? lr.moisture : null),
+                                                             [signalTile(lr ? lr.rssi : null)]));
     fresh.env = !!(state.env && state.env.ok !== false);
     fresh.living = !!(lr && lr.online);
     document.getElementById('hub').innerHTML = tiles([
         ['Chip temperature', num(h.chip_temp_c) === null ? 'N/A' : fixed(h.chip_temp_c, 1) + ' °C'],
         ['CPU load', num(h.cpu_load_pct) === null ? 'N/A' : fixed(h.cpu_load_pct, 1) + ' %'],
+        ['RAM in use', num(h.ram_pct) === null ? 'N/A' : fixed(h.ram_pct, 1) + ' %'],
         ['Wi-Fi signal', num(h.rssi) === null ? 'N/A' : h.rssi + ' dBm'],
         ['Uptime', num(h.uptime_s) === null ? 'N/A' : duration(h.uptime_s)]
     ]);
@@ -900,7 +921,7 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
+        marker: marker, esc: esc, signalTile: signalTile, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
 } else {
     start();
