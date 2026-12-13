@@ -347,7 +347,7 @@ test('meshModel: all online, readings and link labels', function () {
     var r = rowsOf(m, 'rover');
     assert.strictEqual(r.M7, 'Running'); assert.strictEqual(r.Health, 'All OK'); assert.strictEqual(r.Battery, '12.37 V');
     assert.strictEqual(r.GPS, '3D fix');
-    ['hub', 'living', 'rover', 'broker'].forEach(function (id) { assert.strictEqual(m.nodes[id].online, true, id); });
+    ['hub', 'living', 'rover', 'm7', 'broker'].forEach(function (id) { assert.strictEqual(m.nodes[id].online, true, id); });
     assert.deepStrictEqual(m.links['hub-living'], { up: true, text: 'BLE · -87 dBm' });
     assert.deepStrictEqual(m.links['rover-hub'], { up: true, text: 'Wi-Fi · -71 dBm' });
     assert.deepStrictEqual(m.links['hub-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
@@ -371,7 +371,7 @@ test('meshModel: hub offline takes the living room and the hub links down; rover
 
 test('meshModel: empty input = everything offline / N/A, broker not connected', function () {
     var m = L.meshModel({});
-    ['hub', 'living', 'rover', 'broker'].forEach(function (id) { assert.strictEqual(m.nodes[id].online, false, id); });
+    ['hub', 'living', 'rover', 'm7', 'broker'].forEach(function (id) { assert.strictEqual(m.nodes[id].online, false, id); });
     assert.strictEqual(rowsOf(m, 'rover').M7, 'N/A'); assert.strictEqual(rowsOf(m, 'hub').Temperature, 'N/A');
     assert.strictEqual(rowsOf(m, 'broker')['This page'], 'Not connected');
     assert.strictEqual(rowsOf(m, 'broker')['Last state'], 'none yet');
@@ -395,6 +395,87 @@ test('meshLayout: every node inside the drawing, every link between known nodes'
         });
     });
     assert.strictEqual(L.meshLayout('x').w, L.meshLayout('wide').w, 'unknown = wide');
+});
+
+test('M7 status: one source for the Drone/Rover tile and the topology (they always agree)', function () {
+    function rover(online, m7, age) {
+        var sensors = [{ name: 'CPU temperature', value: 43 }];
+        if (m7 !== undefined) sensors.push({ name: 'M7 online', value: m7 });
+        if (age !== undefined) sensors.push({ name: 'M7 data age', value: age });
+        return { online: online, sensors: sensors };
+    }
+    function fcTile(n) { var x = null; L.roverGroups(n).forEach(function (g) { g[1].forEach(function (t) { if (t[0] === 'Flight controller (M7)') x = t; }); }); return x; }
+    [[true, 1, 0.4], [true, 0, 1206], [true, undefined, undefined], [true, 0, -1], [false, 1, 0.4], [false, 0, 3]].forEach(function (c) {
+        var n = rover(c[0], c[1], c[2]), st = L.m7Status(n), tile = fcTile(n);
+        var m = L.meshModel(meshInput({ rover: n, roverViaHub: c[0], roverDirect: c[0] }));
+        var tag = JSON.stringify(c);
+        assert.strictEqual(tile[1], st.word, tag);
+        assert.strictEqual(m.nodes.m7.online, st.running, tag + ' node');
+        assert.strictEqual(m.nodes.m7.online, tile[1] === 'Running', tag + ' tile vs topology');
+        assert.strictEqual(m.links['rover-m7'].up, st.running, tag + ' link');
+        assert.strictEqual(rowsOf(m, 'm7').State, tile[1], tag + ' card');
+        assert.strictEqual(rowsOf(m, 'rover').M7, tile[1], tag + ' rover card');
+    });
+});
+
+test('topology: M7 not responding -> flight controller node greyed (off), i.MX node stays online', function () {
+    var n = { online: true, sensors: [{ name: 'M7 online', value: 0 }, { name: 'M7 data age', value: 1206.1 },
+        { name: 'CPU temperature', value: 43 }, { name: 'Wi-Fi RSSI', value: -71 }] };
+    var m = L.meshModel(meshInput({ rover: n }));
+    assert.strictEqual(m.nodes.rover.online, true, 'Linux side still reports');
+    assert.strictEqual(m.nodes.m7.online, false, 'M7 drawn off (grey)');
+    assert.strictEqual(m.nodes.m7.status, 'not responding');
+    assert.strictEqual(m.nodes.m7.sub, 'M7 · not responding');
+    assert.deepStrictEqual(m.links['rover-m7'], { up: false, text: 'RPMsg' });
+    assert.strictEqual(rowsOf(m, 'm7')['Last data'], '20 min ago');
+    assert.ok(/^Flight controller \(.*Workshop\), not responding\. State Not responding/.test(m.nodes.m7.label), m.nodes.m7.label);
+    // node offline (hub copy stale, no own topic): M7 off too, never 'running'
+    m = L.meshModel(meshInput({ rover: { online: true, sensors: [{ name: 'M7 online', value: 1 }] }, roverViaHub: false, roverDirect: false }));
+    assert.strictEqual(m.nodes.rover.online, false); assert.strictEqual(m.nodes.m7.online, false);
+    assert.strictEqual(m.nodes.m7.status, 'offline'); assert.strictEqual(rowsOf(m, 'm7').State, 'N/A');
+    // running
+    m = L.meshModel(meshInput({}));
+    assert.strictEqual(m.nodes.m7.online, true); assert.strictEqual(m.nodes.m7.status, 'running');
+    assert.strictEqual(rowsOf(m, 'm7')['Last data'], '0 s old');
+});
+
+test('rooms: Study room and Bathroom exist, empty, drawn in both layouts', function () {
+    var names = L.ROOMS.map(function (r) { return r.name; });
+    ['Bedroom', 'Living room', 'Study room', 'Bathroom', 'Workshop'].forEach(function (nm) { assert.ok(names.indexOf(nm) >= 0, nm); });
+    var rooms = {}; L.meshRooms().forEach(function (r) { rooms[r.name] = r.nodes; });
+    assert.deepStrictEqual(rooms['Study room'], []); assert.deepStrictEqual(rooms.Bathroom, []);
+    assert.deepStrictEqual(rooms.Bedroom, ['hub']); assert.deepStrictEqual(rooms.Workshop, ['rover', 'm7']);
+    assert.strictEqual(L.roomName('study'), 'Study room'); assert.strictEqual(L.roomName(null), 'Internet');
+    // every node is in a known room (or outside: the broker)
+    L.MESH_NODES.forEach(function (n) { assert.ok(n.room === null || L.ROOMS.some(function (r) { return r.id === n.room; }), n.id); });
+    ['wide', 'tall'].forEach(function (kind) {
+        var lay = L.meshLayout(kind), b = lay.body, area = 0;
+        L.ROOMS.forEach(function (r) {
+            var g = lay.rooms[r.id];
+            assert.ok(g, kind + ' ' + r.id + ' has a rectangle');
+            assert.ok(g[0] >= b[0] && g[1] >= b[1] && g[0] + g[2] <= b[0] + b[2] && g[1] + g[3] <= b[1] + b[3], kind + ' ' + r.id + ' inside the house');
+            area += g[2] * g[3];
+            var t = L.roomText(g);
+            [t.name, t.empty].forEach(function (p) { assert.ok(p[0] > g[0] && p[0] < g[0] + g[2] && p[1] > g[1] && p[1] < g[1] + g[3], kind + ' ' + r.id + ' text inside'); });
+            L.ROOMS.forEach(function (o) {   // no two rooms overlap
+                var h = lay.rooms[o.id];
+                if (o.id === r.id || !h) return;
+                assert.ok(g[0] + g[2] <= h[0] || h[0] + h[2] <= g[0] || g[1] + g[3] <= h[1] || h[1] + h[3] <= g[1], kind + ' ' + r.id + '/' + o.id);
+            });
+        });
+        assert.strictEqual(area, b[2] * b[3], kind + ': rooms fill the house');
+        // each node sits inside its own room; the broker outside the house
+        L.MESH_NODES.forEach(function (n) {
+            var p = lay.nodes[n.id];
+            if (!n.room) { assert.ok(p[1] + lay.r < b[1] || p[0] - lay.r > b[0] + b[2] || p[0] + lay.r < b[0], kind + ' ' + n.id + ' outside'); return; }
+            var g = lay.rooms[n.room];
+            assert.ok(p[0] - lay.r > g[0] && p[0] + lay.r < g[0] + g[2] && p[1] - lay.r > g[1] && p[1] + lay.r < g[1] + g[3], kind + ' ' + n.id + ' in ' + n.room);
+        });
+        // inner walls only (none on the outline)
+        L.meshWalls(lay).forEach(function (w) {
+            assert.ok(!(w[1] === w[3] && (w[1] === b[1] || w[1] === b[1] + b[3])) && !(w[0] === w[2] && (w[0] === b[0] || w[0] === b[0] + b[2])), kind + ' wall ' + w);
+        });
+    });
 });
 
 console.log('\n' + (n - failed) + '/' + n + ' passed');

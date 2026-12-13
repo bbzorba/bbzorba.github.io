@@ -177,10 +177,23 @@ the sensor's station pressure (about 60 hPa below sea level at Munich),
 and its range is set for that.
 
 The Hub tab also draws the home network as an SVG "mesh topology" (house
-with Bedroom, Living room and Workshop; hub, plant node, Drone/Rover node
-and the MQTT broker, with Wi-Fi, BLE and MQTT links). It uses only the data
-the page already has (`meshModel()` in `static/live.js`, no extra topics);
+with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
+node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
+broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
+page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
+
+- Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
+  `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
+  in `MESH_NODES` and a position in both layouts; a room without nodes is
+  drawn with "No nodes yet". The tests check that every room is drawn,
+  the rooms tile the house and every node sits inside its room.
+- The flight controller's state comes from one function, `m7Status()`:
+  the Drone/Rover tab's tile and the topology node both use it, so a
+  "Not responding" tile always means a greyed-out node.
+- The hub's copy of the Drone/Rover node only counts as online while the
+  hub itself is live; the node's own `rover/state` topic counts while its
+  `ts` is under 150 s old.
 
 The topic prefix `bbzorba/home-hub/v1` must match `CONFIG_APP_MQTT_TOPIC_PREFIX`
 in the hub firmware.

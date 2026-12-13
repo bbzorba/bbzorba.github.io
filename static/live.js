@@ -545,20 +545,34 @@ function cleanRover(m) {
     return n.ts === null ? null : n;
 }
 
+// The rover as the page shows it everywhere (Drone/Rover tab, badge, topology):
+// its own topic while that is fresh, else the hub's copy. The hub's copy only
+// counts as online while the hub itself is live: a state message that stopped
+// coming (or a hub that went offline) must not keep the node, or its M7, 'up'.
 function currentRover() {
+    var viaHub = !!(hubRover && hubRover.online && hubLive());
     if (directRover) {
         directRover.online = nowS() - directRover.ts < 150;
-        if (directRover.online || !hubRover || !hubRover.online) return directRover;
+        if (directRover.online || !viaHub) return directRover;
+    }
+    if (hubRover && hubRover.online && !viaHub) {
+        var copy = {};
+        for (var k in hubRover) copy[k] = hubRover[k];
+        copy.online = false;
+        return copy;
     }
     return hubRover;
 }
 
+var roverKey = '';   // what the Drone/Rover tab shows now (redrawn only when it changes)
+
 function renderRover() {
     var rover = currentRover();
     fresh.rover = !!(rover && rover.online);
-    var rp = document.getElementById('rover');
-    if (rp) {
-        rp.innerHTML = roverGroups(rover).map(function (g) {
+    var rp = document.getElementById('rover'), groups = roverGroups(rover), key = JSON.stringify(groups);
+    if (rp && key !== roverKey) {
+        roverKey = key;
+        rp.innerHTML = groups.map(function (g) {
             return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(g[1]) + '</div></section>';
         }).join('');
     }
@@ -579,21 +593,38 @@ function unhealthyNames(mask) {
     return out;
 }
 
+// The flight controller's (Cortex-M7, ArduPilot) state from the node's 'M7 online'
+// and 'M7 data age' values. The only place that decides it: the Drone/Rover tab's
+// tile and the Hub tab's topology both use it, so they cannot disagree.
+// -> { state: 'running' | 'down' (node up, M7 silent) | 'unknown' (node offline),
+//      running, word (tile value), status (topology word), detail (tile line), data (age of its data) }
+function m7Status(n) {
+    var v = {};
+    ((n && n.sensors) || []).forEach(function (s) { v[s.name] = s.value; });
+    if (!(n && n.online)) return { state: 'unknown', running: false, word: 'N/A', status: 'offline', detail: 'node offline', data: 'N/A' };
+    var age = num(v['M7 data age']);
+    if (num(v['M7 online']) === 1) {
+        var old = fixed(age === null ? 0 : age, 0) + ' s old';
+        return { state: 'running', running: true, word: 'Running', status: 'running', detail: 'ArduPilot · data ' + old, data: old };
+    }
+    var none = age === null || age < 0;
+    return { state: 'down', running: false, word: 'Not responding', status: 'not responding',
+             detail: none ? 'no data since boot' : 'last data ' + duration(age) + ' ago', data: none ? 'none since boot' : duration(age) + ' ago' };
+}
+
 // [[group title, tiles]] for the Drone/Rover tab; N/A where a value is missing
 function roverGroups(n) {
     var v = {}, online = !!(n && n.online);
     ((n && n.sensors) || []).forEach(function (s) { v[s.name] = s.value; });
     function get(k) { return online && num(v[k]) !== null ? v[k] : null; }
-    var m7 = get('M7 online'), age = get('M7 data age'), fc = m7 === 1;
+    var ms = m7Status(n), fc = ms.running;
     var why = !online ? 'node offline' : fc ? '' : 'no data from the M7';
     function t(name, val, fmt, d) {
         if (!fc && name !== null && d !== 'board') val = null;   // MAVLink values only while the M7 runs
         return [name, val === null ? 'N/A' : fmt(val), val === null ? 'na' : '', val === null ? (d === 'board' ? 'not available' : why || (d === 'nobat' ? 'no battery monitor' : 'not available')) : undefined];
     }
     function u(unit, dec) { return function (x) { return fixed(x, dec) + (unit ? ' ' + unit : ''); }; }
-    var fcTile = !online ? ['Flight controller (M7)', 'N/A', 'na', 'node offline']
-        : fc ? ['Flight controller (M7)', 'Running', 'lvl-good', 'ArduPilot · data ' + fixed(age === null ? 0 : age, 0) + ' s old']
-        : ['Flight controller (M7)', 'Not responding', 'lvl-poor', age === null || age < 0 ? 'no data since boot' : 'last data ' + duration(age) + ' ago'];
+    var fcTile = ['Flight controller (M7)', ms.word, { running: 'lvl-good', down: 'lvl-poor', unknown: 'na' }[ms.state], ms.detail];
     var bad = get('Sensors unhealthy');
     var health = !fc ? ['Sensor health', 'N/A', 'na', why || 'not available']
         : bad === null ? ['Sensor health', 'N/A', 'na', 'not available']
@@ -701,42 +732,96 @@ function renderRoverCharts() {
 
 /* ---------- Hub tab: mesh topology of the home network ---------- */
 
+// The rooms of the house. A node goes into a room by its 'room' id in MESH_NODES
+// (plus a position in both meshLayout()s); a room without nodes is drawn empty
+// with 'No nodes yet'. Each room's rectangle is in meshLayout().rooms.
+var ROOMS = [
+    { id: 'bedroom', name: 'Bedroom' },
+    { id: 'living', name: 'Living room' },
+    { id: 'study', name: 'Study room' },
+    { id: 'bathroom', name: 'Bathroom' },
+    { id: 'workshop', name: 'Workshop' }
+];
+
+function roomName(id) {
+    var r = ROOMS.filter(function (x) { return x.id === id; })[0];
+    return r ? r.name : 'Internet';   // room null = outside the house
+}
+
 // The nodes as the Hub tab draws them (constant text only; values come from meshModel)
 var MESH_NODES = [
-    { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'Bedroom', icon: '📶' },
-    { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil sensors', room: 'Living room', icon: '🌿' },
-    { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · ArduPilot on the M7', room: 'Workshop', icon: '🚁' },
-    { id: 'broker', name: 'MQTT broker', chip: 'internet', hw: 'broker.hivemq.com · this page’s uplink', room: 'Internet', icon: '☁️' }
+    { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'bedroom', icon: '📶' },
+    { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil sensors', room: 'living', icon: '🌿' },
+    { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · Linux on the A53s', room: 'workshop', icon: '🚁' },
+    { id: 'm7', name: 'Flight controller', chip: 'M7', hw: 'Cortex-M7 of the i.MX 8M Plus · ArduPilot', room: 'workshop', icon: '🛩️' },
+    { id: 'broker', name: 'MQTT broker', chip: 'internet', hw: 'broker.hivemq.com · this page’s uplink', room: null, icon: '☁️' }
 ];
 var MESH_LINKS = [
     { id: 'hub-living', a: 'hub', b: 'living', type: 'ble' },
     { id: 'rover-hub', a: 'rover', b: 'hub', type: 'wifi' },
+    { id: 'rover-m7', a: 'rover', b: 'm7', type: 'rpmsg' },
     { id: 'hub-broker', a: 'hub', b: 'broker', type: 'mqtt' },
     { id: 'rover-broker', a: 'rover', b: 'broker', type: 'mqtt' }
 ];
 
+// The house rooms with the ids of the nodes in each ([] = empty room)
+function meshRooms() {
+    return ROOMS.map(function (r) {
+        return { id: r.id, name: r.name, nodes: MESH_NODES.filter(function (n) { return n.room === r.id; }).map(function (n) { return n.id; }) };
+    });
+}
+
 // Geometry of the drawing in SVG units: 'wide' (desktop) or 'tall' (phones).
-// nodes: [x, y, label side]; bend: control point of a link's curve (none = straight);
+// rooms: id -> [x, y, w, h, corner of its name: 'tl' | 'tr' | 'bl' | 'br'], tiling the
+// house body (inner walls are drawn from them); nodes: [x, y, label side];
+// bend: control point of a link's curve (none = straight);
 // at: where on a link its label sits (0..1 from its first node, default the middle).
 function meshLayout(kind) {
     if (kind === 'tall') return {
-        w: 360, h: 560, r: 24,
+        w: 360, h: 715, r: 24,
         roof: [[12, 205], [180, 122], [348, 205]], chimney: [258, 130, 24, 60],
-        body: [28, 205, 304, 335],
-        walls: [[28, 355, 332, 355], [180, 355, 180, 540]],
-        rooms: [['Bedroom', 42, 228], ['Living room', 42, 530], ['Workshop', 320, 530, 'end']],
-        nodes: { hub: [180, 282, 'left'], living: [86, 450, 'below'], rover: [274, 450, 'below'], broker: [180, 56, 'right'] },
-        bend: { 'rover-broker': [352, 250] }, at: { 'hub-living': 0.62, 'rover-hub': 0.38 }
+        body: [28, 205, 304, 495],
+        rooms: { bedroom: [28, 205, 204, 140, 'tl'], bathroom: [232, 205, 100, 140, 'bl'],
+                 living: [28, 345, 152, 180, 'bl'], study: [180, 345, 152, 180, 'tr'],
+                 workshop: [28, 525, 304, 175, 'bl'] },
+        nodes: { hub: [180, 275, 'left'], living: [104, 425, 'below'], rover: [300, 575, 'left'],
+                 m7: [300, 655, 'left'], broker: [290, 60, 'left'] },
+        bend: { 'rover-broker': [400, 300] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85 }
     };
     return {
-        w: 680, h: 425, r: 24,
-        roof: [[18, 150], [250, 40], [482, 150]], chimney: [372, 60, 24, 60],
-        body: [36, 150, 428, 260],
-        walls: [[220, 150, 220, 410], [220, 280, 464, 280]],
-        rooms: [['Bedroom', 50, 400], ['Living room', 234, 270], ['Workshop', 452, 400, 'end']],
-        nodes: { hub: [128, 262, 'below'], living: [345, 215, 'right'], rover: [320, 340, 'below'], broker: [600, 98, 'above'] },
-        bend: { 'hub-broker': [250, 60], 'rover-broker': [565, 300] }, at: {}
+        w: 680, h: 490, r: 24,
+        roof: [[18, 150], [278, 40], [538, 150]], chimney: [400, 62, 24, 60],
+        body: [36, 150, 484, 325],
+        rooms: { bedroom: [36, 150, 184, 170, 'bl'], living: [220, 150, 300, 170, 'tl'],
+                 bathroom: [36, 320, 110, 155, 'bl'], study: [146, 320, 110, 155, 'bl'],
+                 workshop: [256, 320, 264, 155, 'bl'] },
+        nodes: { hub: [128, 228, 'below'], living: [345, 225, 'right'], rover: [320, 368, 'below'],
+                 m7: [450, 400, 'below'], broker: [610, 98, 'above'] },
+        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300] }, at: { 'rover-broker': 0.6 }
     };
+}
+
+// Where room rm = [x, y, w, h, corner] puts its name and, below/above it, the
+// 'No nodes yet' line: { name: [x, y], empty: [x, y], anchor }
+function roomText(rm) {
+    var right = rm[4] === 'tr' || rm[4] === 'br', top = rm[4] === 'tl' || rm[4] === 'tr';
+    var x = right ? rm[0] + rm[2] - 14 : rm[0] + 14, y = top ? rm[1] + 23 : rm[1] + rm[3] - 10;
+    return { name: [x, y], empty: [x, top ? y + 16 : y - 16], anchor: right ? 'end' : 'start' };
+}
+
+// Inner walls: the room edges that are not on the outline of the house body
+function meshWalls(L) {
+    var b = L.body, out = [], seen = {};
+    Object.keys(L.rooms).forEach(function (id) {
+        var r = L.rooms[id], x0 = r[0], y0 = r[1], x1 = r[0] + r[2], y1 = r[1] + r[3];
+        [[x0, y0, x1, y0], [x0, y1, x1, y1], [x0, y0, x0, y1], [x1, y0, x1, y1]].forEach(function (w) {
+            var key = w.join(',');
+            var outer = (w[1] === w[3] && (w[1] === b[1] || w[1] === b[1] + b[3])) ||
+                        (w[0] === w[2] && (w[0] === b[0] || w[0] === b[0] + b[2]));
+            if (!outer && !seen[key]) { seen[key] = 1; out.push(w); }
+        });
+    });
+    return out;
 }
 
 // Point at t (0..1) on link l of layout L (quadratic curve through its bend point)
@@ -772,26 +857,31 @@ function meshModel(o) {
     rv.sensors.forEach(function (s) { if (s.name === 'Wi-Fi RSSI') wifi = ranged(s.value, -150, 0); });
     if (!roverOn) wifi = null;
     var age = num(o.age);
+    // the flight controller: the same m7Status() as the Drone/Rover tab's tile
+    var fc = m7Status(rv);
     var rows = {
         hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
               ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)]],
         living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], ['BLE signal', dBm(livOn ? bleRssi : null)]]),
         rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
                 ['GPS', tiles['GPS fix']], ['CPU', tiles['CPU temperature']], ['Wi-Fi signal', tiles['Wi-Fi signal']]],
+        m7: [['State', fc.word], ['Last data', fc.data], ['Health', tiles['Sensor health']]],
         broker: [['This page', brokerOn ? 'Connected (WSS)' : 'Not connected'], ['Hub uplink', hubOn ? 'MQTT over TLS' : 'Offline'],
                  ['Last state', age === null ? 'none yet' : age < 2 ? 'just now' : age < 120 ? Math.round(age) + ' s ago' : duration(age) + ' ago']]
     };
-    var online = { hub: hubOn, living: livOn, rover: roverOn, broker: brokerOn };
+    var online = { hub: hubOn, living: livOn, rover: roverOn, m7: fc.running, broker: brokerOn };
     var out = { nodes: {}, links: {} };
     MESH_NODES.forEach(function (n) {
-        var on = online[n.id], st = n.id === 'broker' ? (on ? 'connected' : 'not connected') : on ? 'online' : 'offline';
+        var on = online[n.id];
+        var st = n.id === 'broker' ? (on ? 'connected' : 'not connected') : n.id === 'm7' ? fc.status : on ? 'online' : 'offline';
         out.nodes[n.id] = { online: on, status: st, sub: n.chip + ' · ' + st, rows: rows[n.id],
-            label: n.name + ' (' + n.hw + ', ' + n.room + '), ' + st + '. ' +
+            label: n.name + ' (' + n.hw + ', ' + roomName(n.room) + '), ' + st + '. ' +
                 rows[n.id].map(function (r) { return r[0] + ' ' + r[1]; }).join(', ') };
     });
     var lk = {
         'hub-living': [livOn, 'BLE' + (livOn && bleRssi !== null ? ' · ' + bleRssi + ' dBm' : '')],
         'rover-hub': [roverHub, 'Wi-Fi' + (roverHub && wifi !== null ? ' · ' + fixed(wifi, 0) + ' dBm' : '')],
+        'rover-m7': [fc.running, 'RPMsg'],
         'hub-broker': [hubOn, 'MQTT' + (hubOn && hubRssi !== null ? ' · Wi-Fi ' + hubRssi + ' dBm' : '')],
         'rover-broker': [roverDirect, 'MQTT']
     };
@@ -812,15 +902,22 @@ function svgEl(name, attrs, parent) {
 // Draws the (constant) house and the nodes/links of one layout; values are filled in by renderMesh
 function buildMesh(kind) {
     var L = meshLayout(kind), el = mesh.el, r = L.r;
+    var empty = meshRooms().filter(function (rm) { return !rm.nodes.length; }).map(function (rm) { return rm.name; });
     var svg = svgEl('svg', { viewBox: '0 0 ' + L.w + ' ' + L.h, class: 'mesh-svg mesh-' + kind, role: 'group',
-        'aria-label': 'Home network: the hub, its nodes and the MQTT broker' });
+        'aria-label': 'Home network: the hub, its nodes and the MQTT broker' + (empty.length ? '. No nodes yet in: ' + empty.join(', ') : '') });
     var house = svgEl('g', { class: 'mesh-house', 'aria-hidden': 'true' }, svg);
     var c = L.chimney, b = L.body;
     svgEl('rect', { class: 'mesh-chimney', x: c[0], y: c[1], width: c[2], height: c[3], rx: 3 }, house);
     svgEl('polygon', { class: 'mesh-roof', points: L.roof.map(function (p) { return p.join(','); }).join(' ') }, house);
     svgEl('rect', { class: 'mesh-body', x: b[0], y: b[1], width: b[2], height: b[3], rx: 6 }, house);
-    L.walls.forEach(function (w) { svgEl('line', { class: 'mesh-wall', x1: w[0], y1: w[1], x2: w[2], y2: w[3] }, house); });
-    L.rooms.forEach(function (rm) { svgEl('text', { class: 'mesh-room', x: rm[1], y: rm[2], 'text-anchor': rm[3] || 'start' }, house).textContent = rm[0]; });
+    meshWalls(L).forEach(function (w) { svgEl('line', { class: 'mesh-wall', x1: w[0], y1: w[1], x2: w[2], y2: w[3] }, house); });
+    meshRooms().forEach(function (rm) {
+        var g = L.rooms[rm.id];
+        if (!g) return;
+        var t = roomText(g);
+        svgEl('text', { class: 'mesh-room', x: t.name[0], y: t.name[1], 'text-anchor': t.anchor }, house).textContent = rm.name;
+        if (!rm.nodes.length) svgEl('text', { class: 'mesh-empty', x: t.empty[0], y: t.empty[1], 'text-anchor': t.anchor }, house).textContent = 'No nodes yet';
+    });
     var links = svgEl('g', { class: 'mesh-links', 'aria-hidden': 'true' }, svg), labels = svgEl('g', { 'aria-hidden': 'true' });
     MESH_LINKS.forEach(function (l) {
         var a = L.nodes[l.a], z = L.nodes[l.b], q = L.bend[l.id];
@@ -898,11 +995,11 @@ function fillMeshCard(id, m) {
     head.className = 'mesh-pop-head';
     nm.textContent = n.icon + ' ' + n.name;
     st.className = 'live-badge ' + (d.online ? 'on' : 'off');
-    st.textContent = d.online ? (id === 'broker' ? 'Connected' : 'Online') : (id === 'broker' ? 'Not connected' : 'Offline');
+    st.textContent = d.status.charAt(0).toUpperCase() + d.status.slice(1);
     head.appendChild(nm); head.appendChild(st); pop.appendChild(head);
     var hw = document.createElement('div');
     hw.className = 'mesh-pop-hw';
-    hw.textContent = n.hw + (id === 'broker' ? '' : ' · ' + n.room);
+    hw.textContent = n.hw + (n.room ? ' · ' + roomName(n.room) : '');
     pop.appendChild(hw);
     var dl = document.createElement('dl');
     d.rows.forEach(function (r) {
@@ -1361,13 +1458,19 @@ function setBadge(id, on) {
 function showStatus() {
     var dot = document.getElementById('dot'), st = document.getElementById('status');
     var age = lastMsg ? Math.max(0, Math.round((Date.now() - lastMsg) / 1000)) : null;
-    document.getElementById('cards').className = hubOnline === false ? 'stale' : '';
     var live = hubOnline !== false && age !== null && age < OFFLINE_S;
+    // the hub's own panels show its last readings greyed out once they are stale;
+    // the Drone/Rover tab goes N/A by itself (it can also be live on its own topic)
+    var stale = hubOnline === false || (age !== null && !live);
+    ['bedroom', 'living', 'hub'].forEach(function (k) {
+        var p = document.getElementById('panel-' + k);
+        if (p) p.classList.toggle('stale', stale);
+    });
+    renderRover();   // also redraws the topology, from the same rover state as the badge
     setBadge('badge-env', live && fresh.env);
     setBadge('badge-living', live && fresh.living);
     setBadge('badge-hub', live);
-    setBadge('badge-rover', live && fresh.rover);
-    renderMesh();
+    setBadge('badge-rover', fresh.rover);
     if (hubOnline === false) {
         dot.className = 'live-dot off';
         st.textContent = 'Hub is offline. Showing its last readings.';
@@ -1454,7 +1557,8 @@ if (typeof module !== 'undefined' && module.exports) {
         marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
-        MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel };
+        MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel,
+        m7Status: m7Status, ROOMS: ROOMS, roomName: roomName, meshRooms: meshRooms, roomText: roomText, meshWalls: meshWalls };
 } else {
     start();
 }

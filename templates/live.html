@@ -69,6 +69,7 @@
                 <li><svg viewBox="0 0 36 10" aria-hidden="true"><line class="mesh-link mesh-wifi up" x1="2" y1="5" x2="34" y2="5"/></svg>Wi-Fi (HTTP to the hub)</li>
                 <li><svg viewBox="0 0 36 10" aria-hidden="true"><line class="mesh-link mesh-ble up" x1="2" y1="5" x2="34" y2="5"/></svg>Bluetooth LE (encrypted)</li>
                 <li><svg viewBox="0 0 36 10" aria-hidden="true"><line class="mesh-link mesh-mqtt up" x1="2" y1="5" x2="34" y2="5"/></svg>MQTT over TLS (internet)</li>
+                <li><svg viewBox="0 0 36 10" aria-hidden="true"><line class="mesh-link mesh-rpmsg up" x1="2" y1="5" x2="34" y2="5"/></svg>RPMsg (inside the i.MX chip)</li>
                 <li><span class="mesh-key on" aria-hidden="true"></span>online <span class="mesh-key off" aria-hidden="true"></span>offline</li>
             </ul>
         </section>
@@ -184,8 +185,8 @@
 .tip-sw { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 
 /* Hub tab: home network topology (inline SVG built by live.js) */
-.mesh-card { --mesh-ble: var(--sky); --mesh-wifi: var(--accent); --mesh-mqtt: #8a5a9e; }
-@media (prefers-color-scheme: dark) { .mesh-card { --mesh-mqtt: #c39bd3; } }
+.mesh-card { --mesh-ble: var(--sky); --mesh-wifi: var(--accent); --mesh-mqtt: #8a5a9e; --mesh-rpmsg: #4a5560; }
+@media (prefers-color-scheme: dark) { .mesh-card { --mesh-mqtt: #c39bd3; --mesh-rpmsg: #b6c0ca; } }
 .mesh-hint { margin: 0 0 6px; font-size: .9rem; }
 .mesh { position: relative; max-width: 760px; margin: 0 auto; }
 .mesh-svg { display: block; width: 100%; height: auto; overflow: visible; }
@@ -194,14 +195,17 @@
 .mesh-body { fill: var(--surface-2); fill-opacity: .55; stroke: var(--accent); stroke-opacity: .45; stroke-width: 2; }
 .mesh-wall { stroke: var(--line); stroke-width: 2; stroke-linecap: round; }
 .mesh-room { fill: var(--muted); font: 600 10.5px var(--font); letter-spacing: .08em; text-transform: uppercase; opacity: .85; }
+.mesh-empty { fill: var(--muted); font: italic 11px var(--font); opacity: .75; }
 .mesh-link { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .mesh-wifi { stroke: var(--mesh-wifi); }
 .mesh-ble { stroke: var(--mesh-ble); stroke-dasharray: 7 6; }
 .mesh-mqtt { stroke: var(--mesh-mqtt); stroke-dasharray: .5 6; stroke-width: 3.5; }
+.mesh-rpmsg { stroke: var(--mesh-rpmsg); stroke-width: 2; }
 .mesh-link.down { stroke: var(--muted); opacity: .35; }
 .mesh-ll rect { fill: var(--surface); stroke: currentColor; stroke-width: 1.2; }
 .mesh-ll text { fill: var(--ink); font: 600 11px var(--font); font-variant-numeric: tabular-nums; }
 .mesh-ll.mesh-wifi { color: var(--mesh-wifi); } .mesh-ll.mesh-ble { color: var(--mesh-ble); } .mesh-ll.mesh-mqtt { color: var(--mesh-mqtt); }
+.mesh-ll.mesh-rpmsg { color: var(--mesh-rpmsg); }
 .mesh-ll { stroke: none; stroke-dasharray: none; }
 .mesh-ll.down { color: var(--line); } .mesh-ll.down text { fill: var(--muted); }
 .mesh-node { cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
@@ -223,12 +227,12 @@
 @keyframes mesh-pulse { 0% { transform: scale(1); opacity: .4; } 70%, 100% { transform: scale(1.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .mesh-node.on .mesh-halo { animation: none; transform: scale(1.25); opacity: .18; } }
 .mesh-tall .mesh-name { font-size: 15px; } .mesh-tall .mesh-sub, .mesh-tall .mesh-ll text { font-size: 12.5px; }
-.mesh-tall .mesh-room { font-size: 12px; } .mesh-tall .mesh-ll rect { y: -10px; height: 20px; }
+.mesh-tall .mesh-room { font-size: 12px; } .mesh-tall .mesh-empty { font-size: 12.5px; } .mesh-tall .mesh-ll rect { y: -10px; height: 20px; }
 .mesh-pop { position: absolute; z-index: 3; width: max-content; max-width: min(260px, calc(100% - 8px)); background: var(--header); color: var(--header-ink); border-radius: 10px; padding: 8px 12px 9px; font-size: .82rem; line-height: 1.35; border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 6px 18px rgba(0, 0, 0, .22); pointer-events: none; }
 .mesh-pop[hidden] { display: none; }
 .mesh-pop-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .mesh-pop-head b { font: 600 .95rem var(--font-head); }
-.mesh-pop .live-badge { margin-left: 0; font-size: .66rem; padding: 0 7px; }
+.mesh-pop .live-badge { margin-left: 0; font-size: .66rem; padding: 0 7px; white-space: nowrap; }
 .mesh-pop .live-badge.off { color: rgba(242, 233, 220, .65); }
 .mesh-pop-hw { opacity: .75; font-size: .75rem; margin: 1px 0 5px; }
 .mesh-pop dl { display: grid; grid-template-columns: auto auto; gap: 1px 14px; margin: 0; }
