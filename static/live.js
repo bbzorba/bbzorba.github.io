@@ -387,7 +387,13 @@ function parseHistory(h) {
 function setHistory(h) {
     var r = parseHistory(h);
     if (!r) return;
-    hist = r.slots; histStep = r.step;
+    // merge: the hub sends one message per series (history/<key>, 1.3.18+),
+    // older hubs one message with all of them
+    Object.keys(r.slots).forEach(function (b) {
+        var row = hist[b] || (hist[b] = blank());
+        r.slots[b].forEach(function (v, i) { if (v !== null) row[i] = v; });
+    });
+    histStep = r.step; rows = null;
     // the newest slot starts at "end" on the hub's clock, so "end" in the
     // browser's future means the browser clock is behind (never the reverse:
     // an old history says nothing about the clock)
@@ -501,14 +507,8 @@ function render(state) {
         ['Uptime', num(h.uptime_s) === null ? 'N/A' : duration(h.uptime_s)]
     ]);
     var nodes = (state.nodes && state.nodes.nodes) || [];
-    var rover = nodes.filter(isRover)[0] || null;
-    fresh.rover = !!(rover && rover.online);
-    var rp = document.getElementById('rover');
-    if (rp) {
-        rp.innerHTML = roverGroups(rover).map(function (g) {
-            return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(g[1]) + '</div></section>';
-        }).join('');
-    }
+    hubRover = nodes.filter(isRover)[0] || null;
+    renderRover();
     document.getElementById('nodes').innerHTML = nodes.filter(function (n) { return !isRover(n); }).map(function (n) {
         return '<section class="live-card' + (n.online ? '' : ' stale') + '"><h3>🖥️ ' + esc(n.model) +
             (n.online ? '' : ' <small>(offline)</small>') + '</h3><div class="live-grid">' +
@@ -526,6 +526,37 @@ function render(state) {
 function isRover(n) {
     return !!n && (/imx8mplus/i.test(n.model || '') || /imx8mp/i.test(n.id || '') ||
         (n.sensors || []).some(function (s) { return s.name === 'M7 online'; }));
+}
+
+var hubRover = null, directRover = null;   // the node as the hub relays it / as it publishes itself
+
+// The i.MX's own rover/state message: {"ts":<unix s>,"id","model","sensors":[..]}
+// (same sensors[] as /api/node). Online while ts is less than 150 s old.
+function cleanRover(m) {
+    if (!isObj(m)) return null;
+    var c = cleanState({ nodes: { nodes: [m] } }), n = c.nodes && c.nodes.nodes[0];
+    if (!n) return null;
+    n.ts = ranged(m.ts, 1.6e9, 4e9);
+    return n.ts === null ? null : n;
+}
+
+function currentRover() {
+    if (directRover) {
+        directRover.online = nowS() - directRover.ts < 150;
+        if (directRover.online || !hubRover || !hubRover.online) return directRover;
+    }
+    return hubRover;
+}
+
+function renderRover() {
+    var rover = currentRover();
+    fresh.rover = !!(rover && rover.online);
+    var rp = document.getElementById('rover');
+    if (rp) {
+        rp.innerHTML = roverGroups(rover).map(function (g) {
+            return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(g[1]) + '</div></section>';
+        }).join('');
+    }
 }
 
 var GPS_FIX = ['No GPS', 'No fix', '2D fix', '3D fix', 'DGPS', 'RTK float', 'RTK fixed'];
@@ -594,13 +625,20 @@ function roverGroups(n) {
  * '1' = OK, '0' = not OK (at least once in the slot), '-' = no data. */
 var roverHist = null;
 
-function setRoverHistory(h) {
-    var step = num(h && h.step), end = num(h && h.end), out = { step: step, end: end };
+var roverHistOwn = false;   // true once the i.MX's own rover/history arrived
+
+// own = from the i.MX's rover/history topic (wins over the hub's copy)
+function setRoverHistory(h, own) {
+    var step = num(h && h.step), end = num(h && h.end);
     if (!(step >= 1 && step <= 86400) || !(end > 1.6e9 && end < 4e9)) return;
+    if (roverHistOwn && !own) return;
+    var out = roverHist && roverHist.step === step && roverHist.end === end && !(own && !roverHistOwn)
+        ? roverHist : { step: step, end: end, m7: '', health: '' };
     ['m7', 'health'].forEach(function (k) {
-        out[k] = typeof h[k] === 'string' && /^[01-]{1,2000}$/.test(h[k]) ? h[k] : '';
+        if (k in h) out[k] = typeof h[k] === 'string' && /^[01-]{1,2000}$/.test(h[k]) ? h[k] : '';
     });
     roverHist = out;
+    if (own) roverHistOwn = true;
 }
 
 // Runs of equal state inside [t0, t1]: [{ from, to, ok }], '-' slots left out
@@ -1060,7 +1098,8 @@ function start() {
     var client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 5000 });
     client.on('connect', function () {
         document.getElementById('status').textContent = 'Connected, waiting for data…';
-        client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history']);
+        client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history', PREFIX + '/history/+',
+                          PREFIX + '/rover/state', PREFIX + '/rover/history']);
     });
     client.on('message', function (topic, payload, packet) {
         if (topic === PREFIX + '/status') {
@@ -1071,8 +1110,15 @@ function start() {
         } else {
             try {
                 if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
+                if (!payload.length) return;   // a deleted retained message
                 var msg = JSON.parse(payload.toString());
-                if (topic === PREFIX + '/history') {
+                if (topic === PREFIX + '/rover/state') {
+                    directRover = cleanRover(msg) || directRover;
+                    renderRover(); showStatus();
+                } else if (topic === PREFIX + '/rover/history') {
+                    setRoverHistory(msg, true);
+                    renderRoverCharts();
+                } else if (topic === PREFIX + '/history' || topic.indexOf(PREFIX + '/history/') === 0) {
                     setHistory(msg);
                     setRoverHistory(msg);
                     renderRoverCharts();
@@ -1097,7 +1143,7 @@ function start() {
         document.getElementById('status').textContent = 'Cannot reach the broker.';
     });
     setInterval(showStatus, 1000);
-    setInterval(function () { prune(); drawCharts(); renderRoverCharts(); saveStore(); }, 60000);
+    setInterval(function () { prune(); drawCharts(); renderRover(); renderRoverCharts(); saveStore(); }, 60000);
     document.addEventListener('visibilitychange', function () { if (document.hidden) saveStore(); });
     window.addEventListener('pagehide', saveStore);
 }
@@ -1107,7 +1153,7 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
+        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
 } else {

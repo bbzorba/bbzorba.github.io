@@ -297,6 +297,32 @@ test('Drone/Rover 24 h strips: runs from the hub history strings', function () {
     assert.strictEqual(L.getRoverHist().m7, '01-', 'bad step/end ignored');
 });
 
+test('history parts (hub 1.3.18+): one message per series is merged, not replaced', function () {
+    var end = Math.floor(Date.now() / 1000 / 300) * 300 - 7200;   // 2 h ago: no live points there
+    try {
+        L.setSkew(0);
+        L.setHistory({ step: 300, end: end, temp_c: [20, 21] });
+        L.setHistory({ step: 300, end: end, humidity: [40, 41] });
+        var last = L.sortedRows().filter(function (r) { return r[0] > end && r[0] < end + 300; })[0];
+        assert.ok(last, 'slot at end');
+        assert.strictEqual(last[1], 21); assert.strictEqual(last[2], 41);
+    } finally { L.setSkew(0); }
+});
+
+test('Drone/Rover direct topic: rover/state cleaned, rover/history wins over the hub copy', function () {
+    var n = L.cleanRover({ ts: 1797173700, id: 'imx8mp-lpddr4-frdm', model: 'NXP FRDM-IMX8MPLUS',
+        sensors: [{ name: 'M7 online', value: 1, unit: '' }, { name: '<b>x</b>', value: 'bad', unit: '' }] });
+    assert.ok(L.isRover(n)); assert.strictEqual(n.ts, 1797173700); assert.strictEqual(n.sensors.length, 1);
+    assert.strictEqual(L.cleanRover({ id: 'x', sensors: [] }), null, 'no ts: ignored');
+    assert.strictEqual(L.cleanRover('x'), null);
+    L.setRoverHistory({ step: 300, end: 1797173700, m7: '11' });          // hub part
+    L.setRoverHistory({ step: 300, end: 1797173700, health: '10' });      // hub part, merged
+    assert.strictEqual(L.getRoverHist().m7, '11'); assert.strictEqual(L.getRoverHist().health, '10');
+    L.setRoverHistory({ step: 300, end: 1797173400, m7: '0-', health: '--' }, true);   // the i.MX's own
+    L.setRoverHistory({ step: 300, end: 1797173700, m7: '11' });          // hub copy now ignored
+    assert.strictEqual(L.getRoverHist().m7, '0-'); assert.strictEqual(L.getRoverHist().end, 1797173400);
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 
