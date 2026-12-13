@@ -529,6 +529,18 @@ function isRover(n) {
 }
 
 var GPS_FIX = ['No GPS', 'No fix', '2D fix', '3D fix', 'DGPS', 'RTK float', 'RTK fixed'];
+// MAV_SYS_STATUS_SENSOR bits (MAVLink common.xml), for the unhealthy mask
+var MAV_SENSORS = ['Gyro', 'Accel', 'Compass', 'Baro', 'Airspeed', 'GPS', 'Optical flow', 'Vision', 'Laser',
+    'Ground truth', 'Rate control', 'Attitude control', 'Yaw control', 'Altitude control', 'Position control',
+    'Motors', 'RC receiver', 'Gyro 2', 'Accel 2', 'Compass 2', 'Geofence', 'AHRS', 'Terrain', 'Reverse motor',
+    'Logging', 'Battery', 'Proximity', 'Satcom', 'Pre-arm', 'Obstacle avoidance', 'Propulsion', 'Extension'];
+
+// Names of the set bits of an unhealthy mask, e.g. 0x12200000 -> ['AHRS', 'Battery', 'Pre-arm']
+function unhealthyNames(mask) {
+    var out = [];
+    for (var b = 0; b < 32; b++) if ((mask >>> b) & 1) out.push(MAV_SENSORS[b]);
+    return out;
+}
 
 // [[group title, tiles]] for the Drone/Rover tab; N/A where a value is missing
 function roverGroups(n) {
@@ -539,7 +551,7 @@ function roverGroups(n) {
     var why = !online ? 'node offline' : fc ? '' : 'no data from the M7';
     function t(name, val, fmt, d) {
         if (!fc && name !== null && d !== 'board') val = null;   // MAVLink values only while the M7 runs
-        return [name, val === null ? 'N/A' : fmt(val), val === null ? 'na' : '', val === null ? (d === 'board' ? 'not available' : why || 'not available') : undefined];
+        return [name, val === null ? 'N/A' : fmt(val), val === null ? 'na' : '', val === null ? (d === 'board' ? 'not available' : why || (d === 'nobat' ? 'no battery monitor' : 'not available')) : undefined];
     }
     function u(unit, dec) { return function (x) { return fixed(x, dec) + (unit ? ' ' + unit : ''); }; }
     var fcTile = !online ? ['Flight controller (M7)', 'N/A', 'na', 'node offline']
@@ -549,7 +561,11 @@ function roverGroups(n) {
     var health = !fc ? ['Sensor health', 'N/A', 'na', why || 'not available']
         : bad === null ? ['Sensor health', 'N/A', 'na', 'not available']
         : bad === 0 ? ['Sensor health', 'All OK', 'lvl-good', 'ArduPilot self-check']
-        : ['Sensor health', 'Fault', 'lvl-poor', 'unhealthy mask 0x' + (bad >>> 0).toString(16)];
+        : ['Sensor health', unhealthyNames(bad).length + ' check' + (unhealthyNames(bad).length > 1 ? 's' : '') + ' failing',
+           'lvl-poor', unhealthyNames(bad).join(', ')];
+    // no battery monitor fitted: ArduPilot reports 0 V / 0 A
+    var vb = get('Battery voltage'), nobat = vb !== null && vb < 0.5;
+    function bat(k) { return nobat ? null : get(k); }
     var fix = get('GPS fix');
     return [
         ['🛰️ Flight controller', [fcTile, health]],
@@ -563,9 +579,9 @@ function roverGroups(n) {
             t('Pitch', get('Pitch'), u('°', 1)),
             t('Heading (yaw)', get('Yaw'), u('°', 0))]],
         ['🔋 Power', [
-            t('Battery voltage', get('Battery voltage'), u('V', 2)),
-            t('Battery current', get('Battery current'), u('A', 2)),
-            t('Battery power', get('Battery power'), u('W', 1))]],
+            t('Battery voltage', bat('Battery voltage'), u('V', 2), nobat ? 'nobat' : undefined),
+            t('Battery current', bat('Battery current'), u('A', 2), nobat ? 'nobat' : undefined),
+            t('Battery power', bat('Battery power'), u('W', 1), nobat ? 'nobat' : undefined)]],
         ['🖥️ Board (i.MX 8M Plus, Linux)', [
             t('CPU temperature', get('CPU temperature'), u('°C', 0), 'board'),
             t('Wi-Fi signal', get('Wi-Fi RSSI'), u('dBm', 0), 'board'),
@@ -1006,7 +1022,7 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
+        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
 } else {
     start();

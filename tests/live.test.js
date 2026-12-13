@@ -257,6 +257,13 @@ test('Drone/Rover: i.MX node found, M7 values only while the M7 runs, N/A otherw
     assert.strictEqual(tile(g, 'Battery voltage')[1], '12.37 V');
     assert.strictEqual(tile(g, 'Pitch')[1], 'N/A');
     assert.strictEqual(tile(g, 'Uptime')[1], '31 min');
+    assert.deepStrictEqual(L.unhealthyNames(0x12200000), ['AHRS', 'Battery', 'Pre-arm']);
+    ns[0].sensors[10].value = 0x12200000; ns[0].sensors[9].value = 0;
+    g = L.roverGroups(ns[0]);
+    assert.strictEqual(tile(g, 'Sensor health')[1], '3 checks failing');
+    assert.strictEqual(tile(g, 'Sensor health')[3], 'AHRS, Battery, Pre-arm');
+    assert.strictEqual(tile(g, 'Battery voltage')[1], 'N/A');
+    assert.strictEqual(tile(g, 'Battery voltage')[3], 'no battery monitor');
     // M7 frozen (as now): flight values N/A with the reason, board values still shown
     ns[0].sensors[0].value = 0; ns[0].sensors[1].value = 1206.1;
     g = L.roverGroups(ns[0]);
