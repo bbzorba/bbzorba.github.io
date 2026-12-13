@@ -176,6 +176,12 @@ Value colours (green, yellow, red) and the comfortable bands are set in
 the sensor's station pressure (about 60 hPa below sea level at Munich),
 and its range is set for that.
 
+The Hub tab also draws the home network as an SVG "mesh topology" (house
+with Bedroom, Living room and Workshop; hub, plant node, Drone/Rover node
+and the MQTT broker, with Wi-Fi, BLE and MQTT links). It uses only the data
+the page already has (`meshModel()` in `static/live.js`, no extra topics);
+hovering, focusing or tapping a node shows its current readings.
+
 The topic prefix `bbzorba/home-hub/v1` must match `CONFIG_APP_MQTT_TOPIC_PREFIX`
 in the hub firmware.
 

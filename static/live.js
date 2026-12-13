@@ -491,6 +491,7 @@ function renderEnv() {
 }
 
 function render(state) {
+    lastState = state;
     var h = state.hub || {};
     var lr = state.living_room;
     living = lr ? { online: lr.online, age_s: lr.age_s } : { online: false, age_s: null };
@@ -561,6 +562,7 @@ function renderRover() {
             return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(g[1]) + '</div></section>';
         }).join('');
     }
+    renderMesh();
 }
 
 var GPS_FIX = ['No GPS', 'No fix', '2D fix', '3D fix', 'DGPS', 'RTK float', 'RTK fixed'];
@@ -695,6 +697,294 @@ function renderRoverCharts() {
         statusStrip('m7', 'Responding', 'Not responding') + '</section>' +
         '<section class="live-card"><h3>Sensor health · last 24 hours</h3>' +
         statusStrip('health', 'Healthy', 'Unhealthy') + '</section>';
+}
+
+/* ---------- Hub tab: mesh topology of the home network ---------- */
+
+// The nodes as the Hub tab draws them (constant text only; values come from meshModel)
+var MESH_NODES = [
+    { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'Bedroom', icon: '📶' },
+    { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil sensors', room: 'Living room', icon: '🌿' },
+    { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · ArduPilot on the M7', room: 'Workshop', icon: '🚁' },
+    { id: 'broker', name: 'MQTT broker', chip: 'internet', hw: 'broker.hivemq.com · this page’s uplink', room: 'Internet', icon: '☁️' }
+];
+var MESH_LINKS = [
+    { id: 'hub-living', a: 'hub', b: 'living', type: 'ble' },
+    { id: 'rover-hub', a: 'rover', b: 'hub', type: 'wifi' },
+    { id: 'hub-broker', a: 'hub', b: 'broker', type: 'mqtt' },
+    { id: 'rover-broker', a: 'rover', b: 'broker', type: 'mqtt' }
+];
+
+// Geometry of the drawing in SVG units: 'wide' (desktop) or 'tall' (phones).
+// nodes: [x, y, label side]; bend: control point of a link's curve (none = straight);
+// at: where on a link its label sits (0..1 from its first node, default the middle).
+function meshLayout(kind) {
+    if (kind === 'tall') return {
+        w: 360, h: 560, r: 24,
+        roof: [[12, 205], [180, 122], [348, 205]], chimney: [258, 130, 24, 60],
+        body: [28, 205, 304, 335],
+        walls: [[28, 355, 332, 355], [180, 355, 180, 540]],
+        rooms: [['Bedroom', 42, 228], ['Living room', 42, 530], ['Workshop', 320, 530, 'end']],
+        nodes: { hub: [180, 282, 'left'], living: [86, 450, 'below'], rover: [274, 450, 'below'], broker: [180, 56, 'right'] },
+        bend: { 'rover-broker': [352, 250] }, at: { 'hub-living': 0.62, 'rover-hub': 0.38 }
+    };
+    return {
+        w: 680, h: 425, r: 24,
+        roof: [[18, 150], [250, 40], [482, 150]], chimney: [372, 60, 24, 60],
+        body: [36, 150, 428, 260],
+        walls: [[220, 150, 220, 410], [220, 280, 464, 280]],
+        rooms: [['Bedroom', 50, 400], ['Living room', 234, 270], ['Workshop', 452, 400, 'end']],
+        nodes: { hub: [128, 262, 'below'], living: [345, 215, 'right'], rover: [320, 340, 'below'], broker: [600, 98, 'above'] },
+        bend: { 'hub-broker': [250, 60], 'rover-broker': [565, 300] }, at: {}
+    };
+}
+
+// Point at t (0..1) on link l of layout L (quadratic curve through its bend point)
+function meshPoint(L, l, t) {
+    var a = L.nodes[l.a], b = L.nodes[l.b], c = L.bend[l.id] || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    var u = 1 - t;
+    return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]];
+}
+
+function dBm(v) { return v === null ? 'N/A' : fixed(v, 0) + ' dBm'; }
+
+// What the topology shows, from the page's current data (no DOM):
+// o = { hubLive, brokerUp, env: latest (NV values), hub: state.hub, lr: state.living_room,
+//       rover: node, roverViaHub: hub's copy online, roverDirect: own topic online, age: s since the last state }
+// -> { nodes: { id: { online, status, sub, rows: [[key, value]], label } }, links: { id: { up, text } } }
+function meshModel(o) {
+    o = o || {};
+    var env = o.env || blank(), h = o.hub || {}, lr = o.lr || null, hubOn = !!o.hubLive;
+    var livOn = hubOn && !!(lr && lr.online), roverDirect = !!o.roverDirect, roverHub = hubOn && !!o.roverViaHub;
+    var roverOn = roverDirect || roverHub, brokerOn = !!o.brokerUp;
+    var bleRssi = lr ? ranged(lr.rssi, -127, -1) : null, hubRssi = ranged(h.rssi, -150, 0);
+    function pct(v) { v = ranged(v, 0, 100); return v === null ? 'N/A' : fixed(v, 0) + ' %'; }
+    var plants = [];
+    for (var k = 0; k < NP; k++) {
+        var mv = livOn ? moist(env[NB + k]) : null;
+        if (mv !== null) plants.push([PLANTS[k].name, fixed(mv, 0) + ' %']);
+    }
+    if (!plants.length) plants.push(['Soil moisture', 'N/A']);
+    // the rover's values as the Drone/Rover tab rates them, a few of them
+    var rv = { online: roverOn, sensors: (o.rover && o.rover.sensors) || [] }, tiles = {};
+    roverGroups(rv).forEach(function (g) { g[1].forEach(function (t) { tiles[t[0]] = t[1]; }); });
+    var wifi = null;
+    rv.sensors.forEach(function (s) { if (s.name === 'Wi-Fi RSSI') wifi = ranged(s.value, -150, 0); });
+    if (!roverOn) wifi = null;
+    var age = num(o.age);
+    var rows = {
+        hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
+              ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)]],
+        living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], ['BLE signal', dBm(livOn ? bleRssi : null)]]),
+        rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
+                ['GPS', tiles['GPS fix']], ['CPU', tiles['CPU temperature']], ['Wi-Fi signal', tiles['Wi-Fi signal']]],
+        broker: [['This page', brokerOn ? 'Connected (WSS)' : 'Not connected'], ['Hub uplink', hubOn ? 'MQTT over TLS' : 'Offline'],
+                 ['Last state', age === null ? 'none yet' : age < 2 ? 'just now' : age < 120 ? Math.round(age) + ' s ago' : duration(age) + ' ago']]
+    };
+    var online = { hub: hubOn, living: livOn, rover: roverOn, broker: brokerOn };
+    var out = { nodes: {}, links: {} };
+    MESH_NODES.forEach(function (n) {
+        var on = online[n.id], st = n.id === 'broker' ? (on ? 'connected' : 'not connected') : on ? 'online' : 'offline';
+        out.nodes[n.id] = { online: on, status: st, sub: n.chip + ' · ' + st, rows: rows[n.id],
+            label: n.name + ' (' + n.hw + ', ' + n.room + '), ' + st + '. ' +
+                rows[n.id].map(function (r) { return r[0] + ' ' + r[1]; }).join(', ') };
+    });
+    var lk = {
+        'hub-living': [livOn, 'BLE' + (livOn && bleRssi !== null ? ' · ' + bleRssi + ' dBm' : '')],
+        'rover-hub': [roverHub, 'Wi-Fi' + (roverHub && wifi !== null ? ' · ' + fixed(wifi, 0) + ' dBm' : '')],
+        'hub-broker': [hubOn, 'MQTT' + (hubOn && hubRssi !== null ? ' · Wi-Fi ' + hubRssi + ' dBm' : '')],
+        'rover-broker': [roverDirect, 'MQTT']
+    };
+    MESH_LINKS.forEach(function (l) { out.links[l.id] = { up: lk[l.id][0], text: lk[l.id][1] }; });
+    return out;
+}
+
+var mesh = null, brokerUp = false, lastState = {};   // mesh: { el, kind, key, open, pinned }
+var SVGNS = 'http://www.w3.org/2000/svg';
+
+function svgEl(name, attrs, parent) {
+    var e = document.createElementNS(SVGNS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+}
+
+// Draws the (constant) house and the nodes/links of one layout; values are filled in by renderMesh
+function buildMesh(kind) {
+    var L = meshLayout(kind), el = mesh.el, r = L.r;
+    var svg = svgEl('svg', { viewBox: '0 0 ' + L.w + ' ' + L.h, class: 'mesh-svg mesh-' + kind, role: 'group',
+        'aria-label': 'Home network: the hub, its nodes and the MQTT broker' });
+    var house = svgEl('g', { class: 'mesh-house', 'aria-hidden': 'true' }, svg);
+    var c = L.chimney, b = L.body;
+    svgEl('rect', { class: 'mesh-chimney', x: c[0], y: c[1], width: c[2], height: c[3], rx: 3 }, house);
+    svgEl('polygon', { class: 'mesh-roof', points: L.roof.map(function (p) { return p.join(','); }).join(' ') }, house);
+    svgEl('rect', { class: 'mesh-body', x: b[0], y: b[1], width: b[2], height: b[3], rx: 6 }, house);
+    L.walls.forEach(function (w) { svgEl('line', { class: 'mesh-wall', x1: w[0], y1: w[1], x2: w[2], y2: w[3] }, house); });
+    L.rooms.forEach(function (rm) { svgEl('text', { class: 'mesh-room', x: rm[1], y: rm[2], 'text-anchor': rm[3] || 'start' }, house).textContent = rm[0]; });
+    var links = svgEl('g', { class: 'mesh-links', 'aria-hidden': 'true' }, svg), labels = svgEl('g', { 'aria-hidden': 'true' });
+    MESH_LINKS.forEach(function (l) {
+        var a = L.nodes[l.a], z = L.nodes[l.b], q = L.bend[l.id];
+        svgEl('path', { class: 'mesh-link mesh-' + l.type, 'data-link': l.id,
+            d: 'M' + a[0] + ' ' + a[1] + (q ? ' Q' + q[0] + ' ' + q[1] + ' ' : ' L') + z[0] + ' ' + z[1] }, links);
+        var m = meshPoint(L, l, L.at[l.id] || 0.5), g = svgEl('g', { class: 'mesh-ll mesh-' + l.type, 'data-ll': l.id,
+            transform: 'translate(' + m[0].toFixed(1) + ' ' + m[1].toFixed(1) + ')' }, labels);
+        svgEl('rect', { y: -9, height: 18, rx: 9 }, g);
+        svgEl('text', { y: 4, 'text-anchor': 'middle' }, g);
+    });
+    svg.appendChild(labels);
+    MESH_NODES.forEach(function (n) {
+        var p = L.nodes[n.id], side = p[2];
+        var g = svgEl('g', { class: 'mesh-node', 'data-id': n.id, tabindex: '0', role: 'button', transform: 'translate(' + p[0] + ' ' + p[1] + ')' }, svg);
+        svgEl('circle', { class: 'mesh-halo', r: r }, g);
+        svgEl('circle', { class: 'mesh-hit', r: r + 10 }, g);
+        svgEl('circle', { class: 'mesh-ring', r: r }, g);
+        svgEl('text', { class: 'mesh-icon', y: 8, 'text-anchor': 'middle' }, g).textContent = n.icon;
+        svgEl('circle', { class: 'mesh-st', cx: r * 0.72, cy: -r * 0.72, r: 5 }, g);
+        var tx = side === 'right' ? r + 10 : side === 'left' ? -r - 10 : 0;
+        var ty = side === 'below' ? r + 18 : side === 'above' ? -r - 24 : -2;
+        var anchor = side === 'right' ? 'start' : side === 'left' ? 'end' : 'middle';
+        svgEl('text', { class: 'mesh-name', x: tx, y: ty, 'text-anchor': anchor }, g).textContent = n.name;
+        svgEl('text', { class: 'mesh-sub', x: tx, y: ty + 15, 'text-anchor': anchor }, g);
+    });
+    var old = el.querySelector('svg');
+    if (old) el.replaceChild(svg, old); else el.insertBefore(svg, el.firstChild);
+    mesh.kind = kind; mesh.key = '';
+}
+
+function hubLive() {
+    var age = lastMsg ? (Date.now() - lastMsg) / 1000 : null;
+    return hubOnline !== false && age !== null && age < OFFLINE_S;
+}
+
+function currentMesh() {
+    var r = currentRover();
+    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: lastState.living_room,
+        rover: r, roverDirect: !!(directRover && directRover.online), roverViaHub: !!(hubRover && hubRover.online),
+        age: lastMsg ? Math.max(0, (Date.now() - lastMsg) / 1000) : null });
+}
+
+function renderMesh() {
+    if (!mesh) return;
+    var w = mesh.el.clientWidth, kind = w && w < 560 ? 'tall' : w ? 'wide' : mesh.kind || 'wide';
+    if (kind !== mesh.kind) buildMesh(kind);
+    var m = currentMesh(), key = JSON.stringify(m);
+    if (key === mesh.key) return;
+    mesh.key = key;
+    var svg = mesh.el.querySelector('svg');
+    MESH_NODES.forEach(function (n) {
+        var g = svg.querySelector('[data-id="' + n.id + '"]'), d = m.nodes[n.id];
+        g.setAttribute('class', 'mesh-node ' + (d.online ? 'on' : 'off'));
+        g.setAttribute('aria-label', d.label);
+        g.querySelector('.mesh-sub').textContent = d.sub;
+    });
+    MESH_LINKS.forEach(function (l) {
+        var d = m.links[l.id];
+        svg.querySelector('[data-link="' + l.id + '"]').setAttribute('class', 'mesh-link mesh-' + l.type + (d.up ? ' up' : ' down'));
+        var g = svg.querySelector('[data-ll="' + l.id + '"]'), t = g.querySelector('text'), rc = g.querySelector('rect');
+        g.setAttribute('class', 'mesh-ll mesh-' + l.type + (d.up ? ' up' : ' down'));
+        t.textContent = d.text;
+        var tw = 0;
+        try { tw = t.getComputedTextLength(); } catch (err) { }
+        tw = (tw || d.text.length * 6) + 16;
+        rc.setAttribute('x', (-tw / 2).toFixed(1)); rc.setAttribute('width', tw.toFixed(1));
+    });
+    if (mesh.open) fillMeshCard(mesh.open, m);
+}
+
+function fillMeshCard(id, m) {
+    var n = MESH_NODES.filter(function (x) { return x.id === id; })[0], d = m.nodes[id], pop = mesh.pop;
+    pop.textContent = '';
+    var head = document.createElement('div'), nm = document.createElement('b'), st = document.createElement('span');
+    head.className = 'mesh-pop-head';
+    nm.textContent = n.icon + ' ' + n.name;
+    st.className = 'live-badge ' + (d.online ? 'on' : 'off');
+    st.textContent = d.online ? (id === 'broker' ? 'Connected' : 'Online') : (id === 'broker' ? 'Not connected' : 'Offline');
+    head.appendChild(nm); head.appendChild(st); pop.appendChild(head);
+    var hw = document.createElement('div');
+    hw.className = 'mesh-pop-hw';
+    hw.textContent = n.hw + (id === 'broker' ? '' : ' · ' + n.room);
+    pop.appendChild(hw);
+    var dl = document.createElement('dl');
+    d.rows.forEach(function (r) {
+        var dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = r[0]; dd.textContent = r[1];
+        if (r[1] === 'N/A') dd.className = 'na';
+        dl.appendChild(dt); dl.appendChild(dd);
+    });
+    pop.appendChild(dl);
+}
+
+function openMesh(id, pin) {
+    var svg = mesh.el.querySelector('svg'), g = svg.querySelector('[data-id="' + id + '"]');
+    if (!g) return;
+    mesh.open = id; mesh.pinned = !!pin;
+    fillMeshCard(id, currentMesh());
+    var pop = mesh.pop;
+    pop.hidden = false;
+    // beside the node: below it in the upper half, above it in the lower half, kept inside the box
+    var L = meshLayout(mesh.kind), p = L.nodes[id], box = mesh.el.getBoundingClientRect(), sr = svg.getBoundingClientRect();
+    var sc = sr.width / L.w, x = sr.left - box.left + p[0] * sc, y = sr.top - box.top + p[1] * sc, rr = (L.r + 8) * sc;
+    var pw = pop.offsetWidth, ph = pop.offsetHeight, W = mesh.el.clientWidth;
+    pop.style.left = Math.max(4, Math.min(W - pw - 4, x - pw / 2)) + 'px';
+    pop.style.top = (p[1] < L.h / 2 ? y + rr : Math.max(0, y - rr - ph)) + 'px';
+}
+
+function closeMesh() {
+    if (!mesh || !mesh.open) return;
+    mesh.open = null; mesh.pinned = false;
+    mesh.pop.hidden = true;
+}
+
+function initMesh() {
+    var el = document.getElementById('mesh');
+    if (!el) return;
+    var pop = document.createElement('div');
+    pop.className = 'mesh-pop'; pop.id = 'mesh-pop'; pop.hidden = true;
+    // the card repeats the node's aria-label (all its readings), so screen readers skip it
+    pop.setAttribute('aria-hidden', 'true');
+    el.appendChild(pop);
+    mesh = { el: el, pop: pop, kind: null, key: '', open: null, pinned: false };
+    function nodeOf(t) { return t && t.closest ? t.closest('.mesh-node') : null; }
+    el.addEventListener('pointerover', function (ev) {
+        var g = nodeOf(ev.target);
+        if (g && ev.pointerType === 'mouse' && !mesh.pinned) openMesh(g.getAttribute('data-id'), false);
+    });
+    el.addEventListener('pointerout', function (ev) {
+        var g = nodeOf(ev.target);
+        if (g && ev.pointerType === 'mouse' && !mesh.pinned && !g.contains(ev.relatedTarget)) closeMesh();
+    });
+    // a click/tap pins the card; on the open node it closes it
+    el.addEventListener('click', function (ev) {
+        var g = nodeOf(ev.target);
+        if (!g) return;
+        var id = g.getAttribute('data-id');
+        if (mesh.open === id && mesh.pinned) closeMesh(); else openMesh(id, true);
+    });
+    el.addEventListener('focusin', function (ev) {
+        var g = nodeOf(ev.target);
+        if (g && mesh.open !== g.getAttribute('data-id')) openMesh(g.getAttribute('data-id'), false);
+    });
+    el.addEventListener('focusout', function (ev) {
+        if (!nodeOf(ev.relatedTarget) && !mesh.pinned) closeMesh();
+    });
+    el.addEventListener('keydown', function (ev) {
+        var g = nodeOf(ev.target);
+        if (!g) return;
+        if (ev.key === 'Escape') { closeMesh(); return; }
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        ev.preventDefault();
+        var id = g.getAttribute('data-id');
+        if (mesh.open === id && mesh.pinned) closeMesh(); else openMesh(id, true);
+    });
+    // a tap anywhere else closes the card
+    document.addEventListener('pointerdown', function (ev) {
+        if (mesh.open && !nodeOf(ev.target) && !pop.contains(ev.target)) closeMesh();
+    });
+    // also runs when the Hub tab is shown: redraw so the link labels are measured
+    function resized() { closeMesh(); mesh.key = ''; renderMesh(); }
+    if (window.ResizeObserver) new ResizeObserver(resized).observe(el);
+    else window.addEventListener('resize', resized);
+    renderMesh();
 }
 
 var TABS = ['bedroom', 'living', 'rover', 'hub'];
@@ -1077,6 +1367,7 @@ function showStatus() {
     setBadge('badge-living', live && fresh.living);
     setBadge('badge-hub', live);
     setBadge('badge-rover', live && fresh.rover);
+    renderMesh();
     if (hubOnline === false) {
         dot.className = 'live-dot off';
         st.textContent = 'Hub is offline. Showing its last readings.';
@@ -1093,6 +1384,7 @@ function showStatus() {
 
 function start() {
     initTabs();
+    initMesh();
     renderRoverCharts();
     loadStore();
     render({});
@@ -1102,6 +1394,7 @@ function start() {
     var client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 5000 });
     client.on('connect', function () {
         document.getElementById('status').textContent = 'Connected, waiting for data…';
+        brokerUp = true; renderMesh();
         client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history', PREFIX + '/history/+',
                           PREFIX + '/rover/state', PREFIX + '/rover/history']);
     });
@@ -1143,6 +1436,7 @@ function start() {
         }
         showStatus();
     });
+    client.on('close', function () { brokerUp = false; renderMesh(); });
     client.on('error', function () {
         document.getElementById('status').textContent = 'Cannot reach the broker.';
     });
@@ -1159,7 +1453,8 @@ if (typeof module !== 'undefined' && module.exports) {
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
-        getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
+        getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
+        MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel };
 } else {
     start();
 }

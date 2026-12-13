@@ -323,6 +323,80 @@ test('Drone/Rover direct topic: rover/state cleaned, rover/history wins over the
     assert.strictEqual(L.getRoverHist().m7, '0-'); assert.strictEqual(L.getRoverHist().end, 1797173400);
 });
 
+function meshInput(over) {
+    var env = [21.4, 57, 952.3, 1890, null, null, 63, 83, 24, null, null];
+    var o = { hubLive: true, brokerUp: true, env: env, age: 12,
+        hub: { ram_pct: 94.2, rssi: -58 },
+        lr: { online: true, rssi: -87, lux: null, moisture: [null, 63, 83, 24] },
+        rover: { online: true, sensors: [{ name: 'M7 online', value: 1 }, { name: 'M7 data age', value: 0.4 },
+            { name: 'Sensors unhealthy', value: 0 }, { name: 'Battery voltage', value: 12.37 }, { name: 'Wi-Fi RSSI', value: -71 },
+            { name: 'GPS fix', value: 3 }, { name: 'CPU temperature', value: 43 }] },
+        roverViaHub: true, roverDirect: true };
+    for (var k in over) o[k] = over[k];
+    return o;
+}
+function rowsOf(m, id) { var o = {}; m.nodes[id].rows.forEach(function (r) { o[r[0]] = r[1]; }); return o; }
+
+test('meshModel: all online, readings and link labels', function () {
+    var m = L.meshModel(meshInput({}));
+    var h = rowsOf(m, 'hub');
+    assert.strictEqual(h.Temperature, '21.4 °C'); assert.strictEqual(h['CO₂'], '1890 ppm');
+    assert.strictEqual(h['RAM in use'], '94 %'); assert.strictEqual(h['Wi-Fi signal'], '-58 dBm');
+    assert.deepStrictEqual(m.nodes.living.rows, [['Money Tree', '63 %'], ['Peace Lily', '83 %'], ['Monstera', '24 %'],
+        ['Light', 'N/A'], ['BLE signal', '-87 dBm']]);
+    var r = rowsOf(m, 'rover');
+    assert.strictEqual(r.M7, 'Running'); assert.strictEqual(r.Health, 'All OK'); assert.strictEqual(r.Battery, '12.37 V');
+    assert.strictEqual(r.GPS, '3D fix');
+    ['hub', 'living', 'rover', 'broker'].forEach(function (id) { assert.strictEqual(m.nodes[id].online, true, id); });
+    assert.deepStrictEqual(m.links['hub-living'], { up: true, text: 'BLE · -87 dBm' });
+    assert.deepStrictEqual(m.links['rover-hub'], { up: true, text: 'Wi-Fi · -71 dBm' });
+    assert.deepStrictEqual(m.links['hub-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
+    assert.strictEqual(m.links['rover-broker'].up, true);
+    assert.strictEqual(m.nodes.hub.sub, 'ESP32-C6 · online');
+    assert.ok(/^Home Hub \(.*Bedroom\), online\. Temperature 21\.4 °C/.test(m.nodes.hub.label), m.nodes.hub.label);
+    assert.strictEqual(rowsOf(m, 'broker')['Last state'], '12 s ago');
+});
+
+test('meshModel: hub offline takes the living room and the hub links down; rover direct only', function () {
+    var m = L.meshModel(meshInput({ hubLive: false, roverViaHub: false }));
+    assert.strictEqual(m.nodes.hub.online, false); assert.strictEqual(m.nodes.living.online, false);
+    assert.strictEqual(m.nodes.rover.online, true, 'still publishes on its own topic');
+    assert.strictEqual(m.nodes.broker.online, true);
+    assert.deepStrictEqual(m.links['hub-living'], { up: false, text: 'BLE' }, 'no stale RSSI');
+    assert.strictEqual(m.links['rover-hub'].up, false); assert.strictEqual(m.links['hub-broker'].up, false);
+    assert.strictEqual(m.links['rover-broker'].up, true);
+    assert.deepStrictEqual(rowsOf(m, 'living'), { 'Soil moisture': 'N/A', Light: 'N/A', 'BLE signal': 'N/A' });
+    assert.strictEqual(m.nodes.hub.sub, 'ESP32-C6 · offline');
+});
+
+test('meshModel: empty input = everything offline / N/A, broker not connected', function () {
+    var m = L.meshModel({});
+    ['hub', 'living', 'rover', 'broker'].forEach(function (id) { assert.strictEqual(m.nodes[id].online, false, id); });
+    assert.strictEqual(rowsOf(m, 'rover').M7, 'N/A'); assert.strictEqual(rowsOf(m, 'hub').Temperature, 'N/A');
+    assert.strictEqual(rowsOf(m, 'broker')['This page'], 'Not connected');
+    assert.strictEqual(rowsOf(m, 'broker')['Last state'], 'none yet');
+    assert.strictEqual(m.nodes.broker.status, 'not connected');
+    // garbage RSSI never reaches a label
+    var g = L.meshModel(meshInput({ lr: { online: true, rssi: '<img>' }, hub: { rssi: 5 } }));
+    assert.strictEqual(g.links['hub-living'].text, 'BLE'); assert.strictEqual(g.links['hub-broker'].text, 'MQTT');
+});
+
+test('meshLayout: every node inside the drawing, every link between known nodes', function () {
+    ['wide', 'tall'].forEach(function (kind) {
+        var lay = L.meshLayout(kind);
+        L.MESH_NODES.forEach(function (n) {
+            var p = lay.nodes[n.id];
+            assert.ok(p && p[0] - lay.r >= 0 && p[0] + lay.r <= lay.w && p[1] - lay.r >= 0 && p[1] + lay.r <= lay.h, kind + ' ' + n.id);
+        });
+        L.MESH_LINKS.forEach(function (l) {
+            var a = L.meshPoint(lay, l, 0), b = L.meshPoint(lay, l, 1), mid = L.meshPoint(lay, l, lay.at[l.id] || 0.5);
+            assert.deepStrictEqual(a, lay.nodes[l.a].slice(0, 2)); assert.deepStrictEqual(b, lay.nodes[l.b].slice(0, 2));
+            assert.ok(mid[0] >= 0 && mid[0] <= lay.w && mid[1] >= 0 && mid[1] <= lay.h, kind + ' ' + l.id);
+        });
+    });
+    assert.strictEqual(L.meshLayout('x').w, L.meshLayout('wide').w, 'unknown = wide');
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 
