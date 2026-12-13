@@ -17,8 +17,12 @@ var SERIES = [
     { key: 'pressure_hpa', name: 'Pressure', unit: 'hPa', dec: 1, minSpan: 4,
       good: [940, 975], fair: [925, 990], empty: [940, 975], bandText: 'normal 940–975 hPa',
       labels: ['Very low', 'Low', 'Normal', 'High', 'Very high'] },
+    // CO₂: German Umweltbundesamt (AIR 2008, ASR A3.6) grades indoor air
+    // < 1000 ppm harmless, 1000–2000 ppm elevated, > 2000 ppm unacceptable
+    // (outdoor air is ~420 ppm). Bedroom sleep studies (DTU) also say to keep
+    // it below ~1000 ppm. https://www.umweltbundesamt.de/bild/leitwerte-fuer-die-innenraumluft
     { key: 'co2_ppm', name: 'CO₂ level', unit: 'ppm', dec: 0, minSpan: 150,
-      good: [0, 800], fair: [0, 1200], empty: [400, 1000], bandText: 'fresh air below 800 ppm',
+      good: [0, 1000], fair: [0, 2000], empty: [400, 1000], bandText: 'fresh air below 1000 ppm',
       labels: ['', '', 'Fresh', 'Stuffy', 'Ventilate'] },
     // Living room light: the tile rates it for house plants (see LIGHT_LEVELS);
     // the chart shades the 'good' part of that table (Moderate + Bright)
