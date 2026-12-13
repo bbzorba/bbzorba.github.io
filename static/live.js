@@ -655,25 +655,39 @@ function renderRoverCharts() {
         statusStrip('health', 'Healthy', 'Unhealthy') + '</section>';
 }
 
+var TABS = ['bedroom', 'living', 'rover', 'hub'];
+
 function showTab(name) {
-    var rover = name === 'rover';
-    document.getElementById('cards').hidden = rover;
-    document.getElementById('rover-panel').hidden = !rover;
-    ['home', 'rover'].forEach(function (k) {
+    TABS.forEach(function (k) {
         var b = document.getElementById('tab-' + k);
+        document.getElementById('panel-' + k).hidden = k !== name;
         b.setAttribute('aria-selected', String(k === name));
         b.tabIndex = k === name ? 0 : -1;
     });
+    // charts in a hidden panel have no size: draw them once they are visible
+    if (charts.length) drawCharts();
+    renderRoverCharts();
 }
 
 function initTabs() {
-    ['home', 'rover'].forEach(function (k) {
-        document.getElementById('tab-' + k).addEventListener('click', function () {
+    TABS.forEach(function (k, i) {
+        var b = document.getElementById('tab-' + k);
+        b.addEventListener('click', function () {
             showTab(k);
-            history.replaceState(null, '', k === 'rover' ? '#rover' : location.pathname);
+            history.replaceState(null, '', i ? '#' + k : location.pathname);
+        });
+        // arrow keys move between tabs (WAI-ARIA tabs pattern)
+        b.addEventListener('keydown', function (ev) {
+            var d = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+            if (!d) return;
+            var n = TABS[(i + d + TABS.length) % TABS.length];
+            showTab(n);
+            history.replaceState(null, '', n === TABS[0] ? location.pathname : '#' + n);
+            document.getElementById('tab-' + n).focus();
         });
     });
-    showTab(location.hash === '#rover' ? 'rover' : 'home');
+    var h = location.hash.slice(1);
+    showTab(TABS.indexOf(h) >= 0 ? h : TABS[0]);
 }
 
 /* ---------- charts (plain SVG, one per room value; one for all plants) ---------- */
@@ -700,15 +714,17 @@ function marker(k, x, y, r, cls) {
 }
 
 function buildCharts() {
-    var box = document.getElementById('charts');
-    box.innerHTML = SERIES.map(function (s, i) {
+    var html = SERIES.map(function (s, i) {
         return '<section class="live-card chart-card' + (s.multi ? ' chart-wide' : '') + '">' +
             '<div class="chart-head"><h3>' + esc(s.name) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
             '<p class="chart-meta" id="meta' + i + '">&nbsp;</p>' +
             '<div class="chart' + (s.multi ? ' chart-multi' : '') + '" id="chart' + i + '" tabindex="0" role="img" aria-label="' + esc(s.name) + ', last 24 hours">' +
             '<svg aria-hidden="true"></svg><div class="chart-tip" hidden></div></div>' +
             (s.multi ? '<div class="chart-legend" id="legend' + i + '" role="group" aria-label="Plants"></div>' : '') + '</section>';
-    }).join('');
+    });
+    // room values (0..3) under the Bedroom tab, light and soil under the Living room tab
+    document.getElementById('charts-bedroom').innerHTML = html.slice(0, 4).join('');
+    document.getElementById('charts-living').innerHTML = html.slice(4).join('');
     SERIES.forEach(function (s, i) {
         var el = document.getElementById('chart' + i);
         var c = { i: i, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),

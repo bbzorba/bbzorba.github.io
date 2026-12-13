@@ -16,42 +16,53 @@
 <p class="live-status"><span id="dot" class="live-dot"></span> <span id="status">Connecting…</span></p>
 
 <div class="live-tabs" role="tablist" aria-label="Live Lab views">
-    <button type="button" role="tab" id="tab-home" aria-controls="cards" aria-selected="true">🏠 Home</button>
-    <button type="button" role="tab" id="tab-rover" aria-controls="rover-panel" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
+    <button type="button" role="tab" id="tab-bedroom" aria-controls="panel-bedroom" aria-selected="true">🛏️ Bedroom</button>
+    <button type="button" role="tab" id="tab-living" aria-controls="panel-living" aria-selected="false" tabindex="-1">🛋️ Living room</button>
+    <button type="button" role="tab" id="tab-rover" aria-controls="panel-rover" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
+    <button type="button" role="tab" id="tab-hub" aria-controls="panel-hub" aria-selected="false" tabindex="-1">📶 Hub</button>
 </div>
 
-<div id="rover-panel" role="tabpanel" aria-labelledby="tab-rover" hidden>
-    <p class="muted">My NXP FRDM i.MX 8M Plus board: Linux on the Cortex-A53s, ArduPilot on the Cortex-M7.
-        It reports to the hub every 60 seconds; flight data (GPS, attitude, battery) comes from the M7
-        over MAVLink and shows N/A while the M7 is not running.
-        <span id="badge-rover" class="live-badge off">Offline</span></p>
-    <div id="rover" class="live-rover"></div>
-    <div id="rover-charts"></div>
-</div>
-
-<div id="cards" role="tabpanel" aria-labelledby="tab-home">
-    <div class="live-top">
+<div id="cards">
+    <div id="panel-bedroom" role="tabpanel" aria-labelledby="tab-bedroom">
         <section class="live-card">
             <h3>🌡️ Bedroom <span id="badge-env" class="live-badge off">Offline</span></h3>
-            <div class="live-grid live-grid-2" id="env"></div>
+            <div class="live-grid live-grid-4" id="env"></div>
         </section>
+        <div class="charts-head">
+            <h2>Last 24 hours</h2>
+            <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: the comfortable range.</p>
+        </div>
+        <div class="charts" id="charts-bedroom"></div>
+    </div>
+
+    <div id="panel-living" role="tabpanel" aria-labelledby="tab-living" hidden>
         <section class="live-card">
             <h3>🛋️ Living room <span id="badge-living" class="live-badge off">Offline</span></h3>
-            <div class="live-grid live-grid-2" id="living"></div>
+            <div class="live-grid live-grid-4" id="living"></div>
         </section>
-        <section class="live-card live-wide">
+        <div class="charts-head">
+            <h2>Last 24 hours</h2>
+            <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: good light and the OK soil moisture for the plants. Soil moisture: select a plant's name to highlight it and show only its range.</p>
+        </div>
+        <div class="charts live-plants" id="charts-living"></div>
+    </div>
+
+    <div id="panel-rover" role="tabpanel" aria-labelledby="tab-rover" hidden>
+        <p class="muted">My NXP FRDM i.MX 8M Plus board: Linux on the Cortex-A53s, ArduPilot on the Cortex-M7.
+            It reports to the hub every 60 seconds; flight data (GPS, attitude, battery) comes from the M7
+            over MAVLink and shows N/A while the M7 is not running.
+            <span id="badge-rover" class="live-badge off">Offline</span></p>
+        <div id="rover" class="live-rover"></div>
+        <div id="rover-charts"></div>
+    </div>
+
+    <div id="panel-hub" role="tabpanel" aria-labelledby="tab-hub" hidden>
+        <section class="live-card">
             <h3>📶 Hub <span id="badge-hub" class="live-badge off">Offline</span></h3>
-            <div class="live-grid live-grid-2" id="hub"></div>
+            <div class="live-grid live-grid-4" id="hub"></div>
         </section>
+        <div id="nodes"></div>
     </div>
-
-    <div class="charts-head">
-        <h2>Last 24 hours</h2>
-        <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: the optimal range (comfortable for the room, good light and the OK soil moisture for the plants). Soil moisture: select a plant's name to highlight it and show only its range.</p>
-    </div>
-    <div class="charts live-plants" id="charts"></div>
-
-    <div id="nodes"></div>
 </div>
 
 <p class="muted" style="font-size: 0.9rem; margin-top: 2rem;">
@@ -82,6 +93,8 @@
 .live-top { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
 .live-grid-2 { grid-template-columns: 1fr 1fr; gap: 16px 14px; }
+.live-grid-4 { grid-template-columns: repeat(4, 1fr); gap: 16px 14px; }
+@media (max-width: 820px) { .live-grid-4 { grid-template-columns: 1fr 1fr; } }
 .live-wide { grid-column: 1 / -1; }
 .live-wide .live-grid-2 { grid-template-columns: repeat(4, 1fr); }
 .live-k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
