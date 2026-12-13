@@ -589,6 +589,72 @@ function roverGroups(n) {
     ];
 }
 
+/* 24 h strips of the M7 state and the sensor health, from the hub's history
+ * message: "m7" / "health" = one character per 5-minute slot, oldest first,
+ * '1' = OK, '0' = not OK (at least once in the slot), '-' = no data. */
+var roverHist = null;
+
+function setRoverHistory(h) {
+    var step = num(h && h.step), end = num(h && h.end), out = { step: step, end: end };
+    if (!(step >= 1 && step <= 86400) || !(end > 1.6e9 && end < 4e9)) return;
+    ['m7', 'health'].forEach(function (k) {
+        out[k] = typeof h[k] === 'string' && /^[01-]{1,2000}$/.test(h[k]) ? h[k] : '';
+    });
+    roverHist = out;
+}
+
+// Runs of equal state inside [t0, t1]: [{ from, to, ok }], '-' slots left out
+function statusRuns(str, end, step, t0, t1) {
+    var runs = [], n = (str || '').length;
+    for (var i = 0; i < n; i++) {
+        var c = str.charAt(i), a = end - (n - 1 - i) * step, b = a + step;
+        if (c === '-' || b <= t0 || a >= t1) continue;
+        a = Math.max(a, t0); b = Math.min(b, t1);
+        var last = runs[runs.length - 1];
+        if (last && last.ok === (c === '1') && last.to === a) last.to = b;
+        else runs.push({ from: a, to: b, ok: c === '1' });
+    }
+    return runs;
+}
+
+var fmtHM = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+function statusStrip(key, okWord, badWord) {
+    var t1 = nowS(), t0 = t1 - DAY, W = 1000, H = 44, top = 4, bh = 26;
+    var runs = roverHist ? statusRuns(roverHist[key], roverHist.end, roverHist.step, t0, t1) : [];
+    function x(t) { return ((t - t0) / DAY * W).toFixed(1); }
+    var known = 0, good = 0;
+    var bars = runs.map(function (r) {
+        known += r.to - r.from; if (r.ok) good += r.to - r.from;
+        return '<rect class="' + (r.ok ? 'st-ok' : 'st-bad') + '" x="' + x(r.from) + '" y="' + top + '" width="' +
+            Math.max(1, (r.to - r.from) / DAY * W).toFixed(1) + '" height="' + bh + '"><title>' +
+            esc(fmtHM.format(new Date((r.from - skew) * 1000)) + '–' + fmtHM.format(new Date((r.to - skew) * 1000)) +
+                ' · ' + (r.ok ? okWord : badWord)) + '</title></rect>';
+    }).join('');
+    var ticks = '';
+    // every 6 h on local time (00, 06, 12, 18), like the other charts
+    var off = -new Date().getTimezoneOffset() * 60, first = Math.ceil((t0 - skew + off) / 21600) * 21600 - off + skew;
+    for (var h = first; h < t1; h += 21600) {
+        ticks += '<line class="st-tick" x1="' + x(h) + '" x2="' + x(h) + '" y1="' + top + '" y2="' + (top + bh + 3) + '"/>' +
+            '<text class="c-label" x="' + x(h) + '" y="' + (H - 1) + '" text-anchor="middle">' +
+            esc(fmtHM.format(new Date((h - skew) * 1000))) + '</text>';
+    }
+    var summary = known ? Math.round(good / known * 100) + ' % ' + okWord.toLowerCase() : 'no data yet';
+    return '<svg class="st-svg" viewBox="0 0 ' + W + ' ' + (H + 2) + '" preserveAspectRatio="none" role="img" aria-label="' +
+        esc(okWord + ' over the last 24 hours: ' + summary) + '"><rect class="st-track" x="0" y="' + top + '" width="' + W +
+        '" height="' + bh + '"/>' + bars + ticks + '</svg><p class="chart-meta">' + esc(summary) +
+        ' · green ' + esc(okWord.toLowerCase()) + ', red ' + esc(badWord.toLowerCase()) + ', empty no data</p>';
+}
+
+function renderRoverCharts() {
+    var el = document.getElementById('rover-charts');
+    if (!el) return;
+    el.innerHTML = '<section class="live-card"><h3>M7 flight controller · last 24 hours</h3>' +
+        statusStrip('m7', 'Responding', 'Not responding') + '</section>' +
+        '<section class="live-card"><h3>Sensor health · last 24 hours</h3>' +
+        statusStrip('health', 'Healthy', 'Unhealthy') + '</section>';
+}
+
 function showTab(name) {
     var rover = name === 'rover';
     document.getElementById('cards').hidden = rover;
@@ -969,6 +1035,7 @@ function showStatus() {
 
 function start() {
     initTabs();
+    renderRoverCharts();
     loadStore();
     render({});
     buildCharts();
@@ -991,6 +1058,8 @@ function start() {
                 var msg = JSON.parse(payload.toString());
                 if (topic === PREFIX + '/history') {
                     setHistory(msg);
+                    setRoverHistory(msg);
+                    renderRoverCharts();
                 } else {
                     msg = cleanState(msg);
                     if (!msg) { warn('state', 'not an object'); return; }
@@ -1012,7 +1081,7 @@ function start() {
         document.getElementById('status').textContent = 'Cannot reach the broker.';
     });
     setInterval(showStatus, 1000);
-    setInterval(function () { prune(); drawCharts(); saveStore(); }, 60000);
+    setInterval(function () { prune(); drawCharts(); renderRoverCharts(); saveStore(); }, 60000);
     document.addEventListener('visibilitychange', function () { if (document.hidden) saveStore(); });
     window.addEventListener('pagehide', saveStore);
 }
@@ -1022,7 +1091,8 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
+        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
+        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; } };
 } else {
     start();

@@ -281,6 +281,22 @@ test('Drone/Rover: i.MX node found, M7 values only while the M7 runs, N/A otherw
     assert.ok(L.esc('<b>').indexOf('<') < 0);
 });
 
+test('Drone/Rover 24 h strips: runs from the hub history strings', function () {
+    // 6 slots of 300 s ending at 3000: '-', '1', '1', '0', '-', '1'
+    var r = L.statusRuns('-110-1', 3000, 300, 0, 4000);
+    assert.deepStrictEqual(r, [{ from: 1800, to: 2400, ok: true }, { from: 2400, to: 2700, ok: false },
+                               { from: 3000, to: 3300, ok: true }]);
+    // clipped to the window
+    assert.deepStrictEqual(L.statusRuns('11', 3000, 300, 2800, 3100), [{ from: 2800, to: 3100, ok: true }]);
+    assert.deepStrictEqual(L.statusRuns('', 3000, 300, 0, 4000), []);
+    // only 0 / 1 / - strings accepted
+    L.setRoverHistory({ step: 300, end: 1797173700, m7: '01-', health: '<script>' });
+    assert.strictEqual(L.getRoverHist().m7, '01-');
+    assert.strictEqual(L.getRoverHist().health, '');
+    L.setRoverHistory({ step: 0, end: 5 });
+    assert.strictEqual(L.getRoverHist().m7, '01-', 'bad step/end ignored');
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 
