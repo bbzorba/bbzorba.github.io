@@ -190,7 +190,7 @@ function cleanState(m) {
             return {
                 id: text(n.id, 32), model: text(n.model, 64), online: n.online === true,
                 sensors: (Array.isArray(n.sensors) ? n.sensors.slice(0, 64) : []).filter(isObj)   // rover/state: ~45
-                    .map(function (x) { return { name: text(x.name, 48), unit: text(x.unit, 16), value: ranged(x.value, -1e9, 1e9) }; })
+                    .map(function (x) { return { name: text(x.name, 48), unit: text(x.unit, 16), value: ranged(x.value, -1e9, 4294967295) }; })
                     .filter(function (x) { return x.value !== null; })
             };
         }) };
