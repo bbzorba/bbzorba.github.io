@@ -313,6 +313,8 @@ test('Drone/Rover direct topic: rover/state cleaned, rover/history wins over the
     var n = L.cleanRover({ ts: 1797173700, id: 'imx8mp-lpddr4-frdm', model: 'NXP FRDM-IMX8MPLUS',
         sensors: [{ name: 'M7 online', value: 1, unit: '' }, { name: '<b>x</b>', value: 'bad', unit: '' }] });
     assert.ok(L.isRover(n)); assert.strictEqual(n.ts, 1797173700); assert.strictEqual(n.sensors.length, 1);
+    var many = []; for (var i = 0; i < 70; i++) many.push({ name: 'S' + i, value: i, unit: '' });
+    assert.strictEqual(L.cleanRover({ ts: 1797173700, id: 'imx8mp', sensors: many }).sensors.length, 64, 'up to 64 values (i.MX sends ~45)');
     assert.strictEqual(L.cleanRover({ id: 'x', sensors: [] }), null, 'no ts: ignored');
     assert.strictEqual(L.cleanRover('x'), null);
     L.setRoverHistory({ step: 300, end: 1797173700, m7: '11' });          // hub part
