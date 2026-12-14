@@ -260,8 +260,21 @@ test('Drone/Rover: i.MX node found, M7 values only while the M7 runs, N/A otherw
     assert.deepStrictEqual(L.unhealthyNames(0x12200000), ['AHRS', 'Battery', 'Pre-arm']);
     ns[0].sensors[10].value = 0x12200000; ns[0].sensors[9].value = 0;
     g = L.roverGroups(ns[0]);
-    assert.strictEqual(tile(g, 'Sensor health')[1], '3 checks failing');
-    assert.strictEqual(tile(g, 'Sensor health')[3], 'AHRS, Battery, Pre-arm');
+    // all three are bench-expected: grey, not red
+    assert.strictEqual(tile(g, 'Sensor health')[1], '3 expected');
+    assert.strictEqual(tile(g, 'Sensor health')[2], 'na');
+    assert.strictEqual(tile(g, 'Sensor health')[3], 'Expected on the bench: AHRS (no GPS fix), Battery (no monitor wired), Pre-arm (setup incomplete)');
+    // one unexpected (Gyro, bit 0) + expected: red "1 check failing" plus the grey note
+    ns[0].sensors[10].value = 0x12200001;
+    g = L.roverGroups(ns[0]);
+    assert.strictEqual(tile(g, 'Sensor health')[1], '1 check failing');
+    assert.strictEqual(tile(g, 'Sensor health')[2], 'lvl-poor');
+    assert.strictEqual(tile(g, 'Sensor health')[3], 'Gyro');
+    assert.ok(/^Expected on the bench: AHRS/.test(tile(g, 'Sensor health')[4]));
+    ns[0].sensors[10].value = 0x12200003;
+    assert.strictEqual(tile(L.roverGroups(ns[0]), 'Sensor health')[1], '2 checks failing');
+    ns[0].sensors[10].value = 0x12200000;
+    g = L.roverGroups(ns[0]);
     assert.strictEqual(tile(g, 'Battery voltage')[1], 'N/A');
     assert.strictEqual(tile(g, 'Battery voltage')[3], 'no battery monitor');
     // M7 frozen (as now): flight values N/A with the reason, board values still shown

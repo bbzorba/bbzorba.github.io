@@ -32,6 +32,17 @@ var SERIES = [
     { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10, multi: true,
       empty: [0, 100] }
 ];
+// Sensor-health checks (SYS_STATUS names, see MAV_SENSORS) that are EXPECTED to fail
+// on the current bench setup: name -> reason. They show grey with the reason, not red,
+// and do not count as failing. Remove an entry once the hardware is fitted.
+var EXPECTED_BENCH_FAILS = {
+    'AHRS': 'no GPS fix',
+    'Battery': 'no monitor wired',
+    'Pre-arm': 'setup incomplete',
+    'GPS': 'no fix indoors',
+    'RC receiver': 'none connected'
+};
+
 var NB = 5;               // single-value series (SERIES[0..4]); the plants follow them in each stored row
 
 // Living-room plants, one per soil sensor: index = sensor index (S1..S6) =
@@ -467,7 +478,8 @@ function tiles(items) {
     return items.map(function (t) {
         return '<div class="' + (t[2] || (t[1] === 'N/A' ? 'na' : '')) + '"><div class="live-k">' + esc(t[0]) +
             '</div><div class="live-v">' + esc(t[1]) + '</div>' +
-            (t[3] !== undefined ? '<div class="live-lvl">' + esc(t[3]) + '</div>' : '') + '</div>';
+            (t[3] !== undefined ? '<div class="live-lvl">' + esc(t[3]) + '</div>' : '') +
+            (t[4] !== undefined ? '<div class="live-lvl live-note">' + esc(t[4]) + '</div>' : '') + '</div>';
     }).join('');
 }
 
@@ -593,6 +605,16 @@ function unhealthyNames(mask) {
     return out;
 }
 
+// Split an unhealthy mask into { bad: unexpected names, expected: 'AHRS (no GPS fix), ...' names with reasons }
+function splitHealth(mask) {
+    var bad = [], exp = [];
+    unhealthyNames(mask).forEach(function (nm) {
+        if (Object.prototype.hasOwnProperty.call(EXPECTED_BENCH_FAILS, nm)) exp.push(nm + ' (' + EXPECTED_BENCH_FAILS[nm] + ')');
+        else bad.push(nm);
+    });
+    return { bad: bad, expected: exp };
+}
+
 // The flight controller's (Cortex-M7, ArduPilot) state from the node's 'M7 online'
 // and 'M7 data age' values. The only place that decides it: the Drone/Rover tab's
 // tile and the Hub tab's topology both use it, so they cannot disagree.
@@ -612,6 +634,14 @@ function m7Status(n) {
              detail: none ? 'no data since boot' : 'last data ' + duration(age) + ' ago', data: none ? 'none since boot' : duration(age) + ' ago' };
 }
 
+// Sensor health tile for a non-zero mask: red only for unexpected failures,
+// grey when everything failing is on the bench list (EXPECTED_BENCH_FAILS)
+function healthTile(mask) {
+    var h = splitHealth(mask), note = h.expected.length ? 'Expected on the bench: ' + h.expected.join(', ') : undefined;
+    if (!h.bad.length) return ['Sensor health', h.expected.length + ' expected', 'na', note];
+    return ['Sensor health', h.bad.length + ' check' + (h.bad.length > 1 ? 's' : '') + ' failing', 'lvl-poor', h.bad.join(', '), note];
+}
+
 // [[group title, tiles]] for the Drone/Rover tab; N/A where a value is missing
 function roverGroups(n) {
     var v = {}, online = !!(n && n.online);
@@ -629,8 +659,7 @@ function roverGroups(n) {
     var health = !fc ? ['Sensor health', 'N/A', 'na', why || 'not available']
         : bad === null ? ['Sensor health', 'N/A', 'na', 'not available']
         : bad === 0 ? ['Sensor health', 'All OK', 'lvl-good', 'ArduPilot self-check']
-        : ['Sensor health', unhealthyNames(bad).length + ' check' + (unhealthyNames(bad).length > 1 ? 's' : '') + ' failing',
-           'lvl-poor', unhealthyNames(bad).join(', ')];
+        : healthTile(bad);
     // no battery monitor fitted: ArduPilot reports 0 V / 0 A
     var vb = get('Battery voltage'), nobat = vb !== null && vb < 0.5;
     function bat(k) { return nobat ? null : get(k); }
@@ -718,7 +747,7 @@ function statusStrip(key, okWord, badWord) {
     return '<svg class="st-svg" viewBox="0 0 ' + W + ' ' + (H + 2) + '" preserveAspectRatio="none" role="img" aria-label="' +
         esc(okWord + ' over the last 24 hours: ' + summary) + '"><rect class="st-track" x="0" y="' + top + '" width="' + W +
         '" height="' + bh + '"/>' + bars + ticks + '</svg><p class="chart-meta">' + esc(summary) +
-        ' · green ' + esc(okWord.toLowerCase()) + ', red ' + esc(badWord.toLowerCase()) + ', empty no data</p>';
+        ' · green ' + esc(okWord.toLowerCase()) + (key === 'health' ? ' (checks expected to fail on the bench count as healthy)' : '') + ', red ' + esc(badWord.toLowerCase()) + ', empty no data</p>';
 }
 
 function renderRoverCharts() {
@@ -1558,7 +1587,7 @@ if (typeof module !== 'undefined' && module.exports) {
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
         MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel,
-        m7Status: m7Status, ROOMS: ROOMS, roomName: roomName, meshRooms: meshRooms, roomText: roomText, meshWalls: meshWalls };
+        m7Status: m7Status, healthTile: healthTile, EXPECTED_BENCH_FAILS: EXPECTED_BENCH_FAILS, ROOMS: ROOMS, roomName: roomName, meshRooms: meshRooms, roomText: roomText, meshWalls: meshWalls };
 } else {
     start();
 }
