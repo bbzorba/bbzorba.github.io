@@ -693,15 +693,44 @@ var roverHist = null;
 
 var roverHistOwn = false;   // true once the i.MX's own rover/history arrived
 
-// own = from the i.MX's rover/history topic (wins over the hub's copy)
+// Two slot strings merged by absolute slot time (both end-aligned, same step):
+// the result ends at the later end and is as long as the longer one; a '-'
+// slot takes the other's value, '0' wins over '1' (same rule as the i.MX node).
+function mergeSlots(a, aEnd, b, bEnd, step) {
+    var end = Math.max(aEnd, bEnd), n = Math.max(a.length, b.length), out = '';
+    function at(s, sEnd, t) {
+        var k = s.length - 1 - (sEnd - t) / step;
+        return k >= 0 && k < s.length ? s.charAt(k) : '-';
+    }
+    for (var i = 0; i < n; i++) {
+        var t = end - (n - 1 - i) * step, x = at(a, aEnd, t), y = at(b, bEnd, t);
+        out += x === '-' ? y : y === '-' ? x : (x === '0' || y === '0') ? '0' : '1';
+    }
+    return out;
+}
+
+// own = from the i.MX's rover/history topic (wins over the hub's copy). Each
+// own message is merged into what is already shown, by slot time, so a
+// shorter or emptier history (e.g. right after a board restart) never wipes
+// the strips.
 function setRoverHistory(h, own) {
     var step = num(h && h.step), end = num(h && h.end);
     if (!(step >= 1 && step <= 86400) || !(end > 1.6e9 && end < 4e9)) return;
     if (roverHistOwn && !own) return;
-    var out = roverHist && roverHist.step === step && roverHist.end === end && !(own && !roverHistOwn)
-        ? roverHist : { step: step, end: end, m7: '', health: '' };
+    function valid(k) { return typeof h[k] === 'string' && /^[01-]{1,2000}$/.test(h[k]) ? h[k] : ''; }
+    var prev = roverHist;
+    if (own && roverHistOwn && prev && prev.step === step && (prev.end - end) % step === 0) {
+        var merged = { step: step, end: Math.max(prev.end, end), m7: '', health: '' };
+        ['m7', 'health'].forEach(function (k) {
+            merged[k] = mergeSlots(prev[k] || '', prev.end, k in h ? valid(k) : '', end, step);
+        });
+        roverHist = merged;
+        return;
+    }
+    var out = prev && prev.step === step && prev.end === end && !(own && !roverHistOwn)
+        ? prev : { step: step, end: end, m7: '', health: '' };
     ['m7', 'health'].forEach(function (k) {
-        if (k in h) out[k] = typeof h[k] === 'string' && /^[01-]{1,2000}$/.test(h[k]) ? h[k] : '';
+        if (k in h) out[k] = valid(k);
     });
     roverHist = out;
     if (own) roverHistOwn = true;

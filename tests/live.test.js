@@ -339,6 +339,26 @@ test('Drone/Rover direct topic: rover/state cleaned, rover/history wins over the
     assert.strictEqual(L.getRoverHist().m7, '0-'); assert.strictEqual(L.getRoverHist().end, 1797173400);
 });
 
+test('Drone/Rover rover/history: own messages merged by slot time (a restart never wipes the strips)', function () {
+    // continues from the previous test: own history end 1797173400, m7 '0-'
+    var E = 1797173400;
+    L.setRoverHistory({ step: 300, end: E, m7: '1110-0', health: '111111' }, true);   // longer: grows, '-' filled
+    assert.strictEqual(L.getRoverHist().m7, '111000');
+    L.setRoverHistory({ step: 300, end: E + 600, m7: '-----1', health: '-----1' }, true);  // board restarted: mostly '-'
+    assert.strictEqual(L.getRoverHist().end, E + 600);
+    assert.strictEqual(L.getRoverHist().m7, '1000-1', 'aligned by slot time, old slots kept');
+    assert.strictEqual(L.getRoverHist().health, '1111-1');
+    L.setRoverHistory({ step: 300, end: E + 300, m7: '111111' }, true);                 // older end; 0 wins over 1
+    assert.strictEqual(L.getRoverHist().end, E + 600);
+    assert.strictEqual(L.getRoverHist().m7, '100011');
+    assert.strictEqual(L.getRoverHist().health, '1111-1', 'missing key: kept');
+    L.setRoverHistory({ step: 300, end: E + 600, m7: '<b>', health: '' }, true);         // invalid: nothing lost
+    assert.strictEqual(L.getRoverHist().m7, '100011');
+    assert.strictEqual(L.getRoverHist().health, '1111-1');
+    L.setRoverHistory({ step: 300, end: E + 600, m7: '11' });                             // hub copy still ignored
+    assert.strictEqual(L.getRoverHist().end, E + 600);
+});
+
 function meshInput(over) {
     var env = [21.4, 57, 952.3, 1890, null, null, 63, 83, 24, null, null];
     var o = { hubLive: true, brokerUp: true, env: env, age: 12,
