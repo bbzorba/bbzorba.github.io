@@ -53,6 +53,12 @@
             over MAVLink and shows N/A while the M7 is not running.
             <span id="badge-rover" class="live-badge off">Offline</span></p>
         <div id="rover" class="live-rover"></div>
+        <section class="live-card stale" id="ros-card">
+            <h3>🤖 ROS 2 <span class="live-badge off">Jazzy</span> <span id="badge-ros" class="live-badge off">Offline</span></h3>
+            <p class="muted ros-graph">/fc_bridge → /fc/* topics → /fc_mqtt → MQTT<br><span id="ros-sub">Waiting for the ROS 2 node…</span></p>
+            <div class="live-grid" id="ros-grid"></div>
+            <p class="muted ros-text" id="ros-text"></p>
+        </section>
         <div id="rover-charts"></div>
     </div>
 
@@ -125,6 +131,12 @@
 .live-badge.off { color: var(--muted); }
 .na .live-v, .na.chart-now { color: var(--muted); }
 .stale .live-v, .stale .chart-now { color: var(--muted) !important; }
+.ros-graph { margin: 0 0 14px; font-size: .88rem; overflow-wrap: anywhere; }
+.ros-text { margin: 12px 0 0; font-size: .85rem; overflow-wrap: anywhere; }
+#ros-grid { grid-template-columns: repeat(4, 1fr); gap: 16px 14px; }
+#ros-grid > :last-child { grid-column: 1 / -1; }
+@media (max-width: 720px) { #ros-grid { grid-template-columns: 1fr 1fr; } }
+#ros-card .live-v { white-space: normal; overflow-wrap: anywhere; font-size: 1.25rem; }
 
 .charts-head { margin-top: 1.6rem; }
 .charts-head h2 { margin: 0 0 .2rem; }

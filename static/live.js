@@ -589,6 +589,7 @@ function renderRover() {
         }).join('');
     }
     renderMesh();
+    renderRos();
 }
 
 var GPS_FIX = ['No GPS', 'No fix', '2D fix', '3D fix', 'DGPS', 'RTK float', 'RTK fixed'];
@@ -684,6 +685,107 @@ function roverGroups(n) {
             t('Wi-Fi signal', get('Wi-Fi RSSI'), u('dBm', 0), 'board'),
             t('Uptime', get('Board uptime'), function (x) { return duration(x * 60); }, 'board')]]
     ];
+}
+
+/* ---------- ROS 2 panel (retained topic <prefix>/rover/ros, published by the board's /fc_mqtt node) ---------- */
+
+var ROS_STALE_S = 600;   // published only on change (max 1 per 5 s), so it can be old: grey it after 10 min
+var directRos = null;
+
+function rosText(v, max) { v = text(v, max); return v === '' ? null : v; }
+
+// {"source":"ros2","ts","fc_online","mode","armed","system_status","roll_deg",...,"unhealthy":[..],"statustext"}
+// or the last will {"source":"ros2","node_online":false}. Unknown fields are dropped; no position fields exist.
+function cleanRos(m) {
+    if (!isObj(m) || m.source !== 'ros2') return null;
+    if (m.node_online === false) return { nodeOnline: false, ts: ranged(m.ts, 1.6e9, 4e9) };
+    var ts = ranged(m.ts, 1.6e9, 4e9);
+    if (ts === null) return null;
+    var fix = ranged(m.gps_fix, 0, 8), sats = ranged(m.gps_sats, 0, 99);
+    return {
+        nodeOnline: true, ts: ts, fcOnline: m.fc_online === true,
+        mode: rosText(m.mode, 24), armed: typeof m.armed === 'boolean' ? m.armed : null,
+        status: rosText(m.system_status, 24),
+        roll: ranged(m.roll_deg, -180, 180), pitch: ranged(m.pitch_deg, -180, 180), yaw: ranged(m.yaw_deg, 0, 360),
+        batV: ranged(m.battery_v, 0, 100), batA: ranged(m.battery_a, -500, 500), batPct: ranged(m.battery_pct, 0, 100),
+        gpsFix: fix === null ? null : Math.round(fix), gpsSats: sats === null ? null : Math.round(sats),
+        load: ranged(m.load_pct, 0, 100),
+        unhealthy: Array.isArray(m.unhealthy) ? m.unhealthy.slice(0, 16).map(function (x) { return text(x, 24); }).filter(String) : [],
+        statustext: rosText(m.statustext, 120)
+    };
+}
+
+function agoText(s) {
+    s = Math.max(0, Math.round(s));
+    return s < 5 ? 'just now' : s < 60 ? s + ' s ago' : duration(s) + ' ago';
+}
+
+// -> { state: 'live' | 'stale' | 'offline' | 'none', age: s or null }
+// offline = the ROS node said so (last will) or the rover itself is offline; stale = last update too old
+function rosStatus(ros, roverOnline, now) {
+    if (!ros) return { state: 'none', age: null };
+    var age = ros.ts === null ? null : Math.max(0, now - ros.ts);
+    if (!ros.nodeOnline || !roverOnline) return { state: 'offline', age: age };
+    return { state: age !== null && age <= ROS_STALE_S ? 'live' : 'stale', age: age };
+}
+
+// [[label, value, class, note]] for the ROS 2 panel; N/A where a value is missing
+function rosTiles(ros, st) {
+    var ok = !!ros && ros.nodeOnline && (st.state === 'live' || st.state === 'stale');
+    function g(k) { return ok && ros[k] !== null && ros[k] !== undefined ? ros[k] : null; }
+    function f(v, d, unit) { return v === null ? 'N/A' : fixed(v, d) + unit; }
+    function na(v) { return v === null ? 'na' : ''; }
+    var mode = g('mode'), armed = g('armed'), fix = g('gpsFix'), sats = g('gpsSats'), stt = g('status');
+    var bad = ok ? ros.unhealthy : [], batV = g('batV'), batA = g('batA'), pct = g('batPct');
+    return [
+        ['Mode', mode === null ? 'N/A' : mode, na(mode), armed === null ? '' : armed ? 'armed' : 'disarmed'],
+        ['Status', stt === null ? 'N/A' : stt, na(stt), ok ? (ros.fcOnline ? 'FC heartbeat OK' : 'no FC heartbeat') : ''],
+        ['Roll', f(g('roll'), 1, ' °'), na(g('roll')), ''],
+        ['Pitch', f(g('pitch'), 1, ' °'), na(g('pitch')), ''],
+        ['Yaw', f(g('yaw'), 0, ' °'), na(g('yaw')), ''],
+        ['Battery', f(batV, 2, ' V'), na(batV), [batA === null ? '' : fixed(batA, 2) + ' A', pct === null ? '' : fixed(pct, 0) + ' %'].filter(String).join(' · ')],
+        ['GPS', fix === null ? 'N/A' : (GPS_FIX[fix] || 'Type ' + fix), na(fix), sats === null ? '' : sats + ' satellites'],
+        ['CPU load (M7)', f(g('load'), 1, ' %'), na(g('load')), ''],
+        ['Unhealthy sensors', ok ? (bad.length ? bad.join(', ') : 'none') : 'N/A', !ok ? 'na' : bad.length ? 'lvl-fair' : 'lvl-good', '']
+    ];
+}
+
+function mkEl(tag, cls, txt) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+}
+
+var rosKey = '';
+function renderRos() {
+    var card = document.getElementById('ros-card');
+    if (!card) return;
+    var rover = currentRover();
+    var st = rosStatus(directRos, !!(rover && rover.online), nowS());
+    var tl = rosTiles(directRos, st), age = st.age === null ? '' : agoText(st.age);
+    var sub = !directRos ? 'Waiting for the ROS 2 node…' : st.state === 'offline'
+        ? (directRos.nodeOnline ? 'Rover offline' : 'ROS 2 node offline') + (age ? ', last update ' + age : '')
+        : st.age === null ? 'No timestamp' : (st.state === 'live' ? 'Last update ' : 'Stale, last update ') + age;
+    var stx = st.state !== 'none' && directRos && directRos.nodeOnline && directRos.statustext ? 'Last status text: ' + directRos.statustext : '';
+    var key = JSON.stringify([st.state, sub, tl, stx]);
+    if (key === rosKey) return;
+    rosKey = key;
+    card.classList.toggle('stale', st.state !== 'live');
+    var b = document.getElementById('badge-ros');
+    b.className = 'live-badge ' + (st.state === 'live' ? 'on' : 'off');
+    b.textContent = st.state === 'live' ? 'Online' : st.state === 'stale' ? 'Stale' : 'Offline';
+    document.getElementById('ros-sub').textContent = sub;
+    var grid = document.getElementById('ros-grid');
+    grid.textContent = '';
+    tl.forEach(function (x) {
+        var d = mkEl('div', x[2]);
+        d.appendChild(mkEl('div', 'live-k', x[0]));
+        d.appendChild(mkEl('div', 'live-v', x[1]));
+        if (x[3]) d.appendChild(mkEl('div', 'live-lvl live-note', x[3]));
+        grid.appendChild(d);
+    });
+    document.getElementById('ros-text').textContent = stx;
 }
 
 /* 24 h strips of the M7 state and the sensor health, from the hub's history
@@ -1557,7 +1659,7 @@ function start() {
         document.getElementById('status').textContent = 'Connected, waiting for data…';
         brokerUp = true; renderMesh();
         client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history', PREFIX + '/history/+',
-                          PREFIX + '/rover/state', PREFIX + '/rover/history']);
+                          PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros']);
     });
     client.on('message', function (topic, payload, packet) {
         if (topic === PREFIX + '/status') {
@@ -1570,7 +1672,11 @@ function start() {
                 if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
                 if (!payload.length) return;   // a deleted retained message
                 var msg = JSON.parse(payload.toString());
-                if (topic === PREFIX + '/rover/state') {
+                if (topic === PREFIX + '/rover/ros') {
+                    var ros = cleanRos(msg);
+                    if (ros) directRos = ros; else warn('ros', 'invalid payload');
+                    renderRos();
+                } else if (topic === PREFIX + '/rover/state') {
                     directRover = cleanRover(msg) || directRover;
                     renderRover(); showStatus();
                 } else if (topic === PREFIX + '/rover/history') {
@@ -1612,7 +1718,7 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
-        marker: marker, esc: esc, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
+        marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
         MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel,

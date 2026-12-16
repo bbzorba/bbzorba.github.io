@@ -514,6 +514,56 @@ test('rooms: Study room and Bathroom exist, empty, drawn in both layouts', funct
     });
 });
 
+var ROS = { source: 'ros2', ts: 1800000000, t: 'x', node_online: true, fc_online: true, mode: 'STABILIZE', armed: false, system_status: 'STANDBY',
+    roll_deg: 1.5, pitch_deg: -2.25, yaw_deg: 359.9, battery_v: 12.37, battery_a: 1.42, battery_pct: 80, gps_fix: 3, gps_sats: 9,
+    load_pct: 12.3, unhealthy: ['GPS', 'Battery'], statustext: 'PreArm: Compass not healthy', lat: 48.1, lon: 11.5 };
+
+test('cleanRos: valid payload, unknown/position fields dropped', function () {
+    var r = L.cleanRos(ROS);
+    assert.strictEqual(r.mode, 'STABILIZE'); assert.strictEqual(r.gpsFix, 3); assert.strictEqual(r.yaw, 359.9);
+    assert.deepStrictEqual(r.unhealthy, ['GPS', 'Battery']);
+    assert.ok(!('lat' in r) && !('lon' in r) && JSON.stringify(r).indexOf('48.1') < 0);
+});
+
+test('cleanRos: rejects wrong source / bad ts, accepts the last will, clamps bad values', function () {
+    assert.strictEqual(L.cleanRos(null), null); assert.strictEqual(L.cleanRos([]), null);
+    assert.strictEqual(L.cleanRos({ source: 'x', ts: 1800000000 }), null);
+    assert.strictEqual(L.cleanRos({ source: 'ros2', ts: 5 }), null);
+    assert.strictEqual(L.cleanRos({ source: 'ros2', node_online: false }).nodeOnline, false);
+    var r = L.cleanRos({ source: 'ros2', ts: 1800000000, roll_deg: 999, battery_pct: 'x', gps_fix: 77, mode: '<img src=x>\u0007' + 'a'.repeat(50),
+        unhealthy: 'GPS', statustext: 5, armed: 'yes' });
+    assert.deepStrictEqual([r.roll, r.batPct, r.gpsFix, r.armed, r.statustext], [null, null, null, null, null]);
+    assert.deepStrictEqual(r.unhealthy, []);
+    assert.ok(r.mode.length <= 24 && r.mode.indexOf('\u0007') < 0);
+});
+
+test('rosStatus: live / stale after 10 min / offline (rover or node) / none', function () {
+    var r = L.cleanRos(ROS), t = ROS.ts;
+    assert.deepStrictEqual(L.rosStatus(null, true, t), { state: 'none', age: null });
+    assert.strictEqual(L.rosStatus(r, true, t + 30).state, 'live');
+    assert.strictEqual(L.rosStatus(r, true, t + L.ROS_STALE_S).state, 'live');
+    assert.strictEqual(L.rosStatus(r, true, t + L.ROS_STALE_S + 1).state, 'stale');
+    assert.strictEqual(L.rosStatus(r, false, t + 30).state, 'offline');
+    assert.strictEqual(L.rosStatus(L.cleanRos({ source: 'ros2', node_online: false }), true, t).state, 'offline');
+    assert.strictEqual(L.rosStatus(r, true, t - 100).age, 0, 'no negative age');
+});
+
+test('rosTiles: values live, N/A when offline, no lat/lon tile', function () {
+    var r = L.cleanRos(ROS), live = L.rosTiles(r, L.rosStatus(r, true, ROS.ts)), by = {};
+    live.forEach(function (x) { by[x[0]] = x; });
+    assert.deepStrictEqual([by.Mode[1], by.Mode[3], by.Roll[1], by.Yaw[1], by.Battery[1], by.Battery[3], by.GPS[1], by.GPS[3]],
+        ['STABILIZE', 'disarmed', '1.5 °', '360 °', '12.37 V', '1.42 A · 80 %', '3D fix', '9 satellites']);
+    assert.strictEqual(by['Unhealthy sensors'][1], 'GPS, Battery');
+    assert.ok(!live.some(function (x) { return /lat|lon|position/i.test(x[0]); }));
+    var off = L.rosTiles(r, L.rosStatus(r, false, ROS.ts));
+    off.forEach(function (x) { assert.strictEqual(x[1], 'N/A'); assert.strictEqual(x[2], 'na'); });
+    assert.strictEqual(L.rosTiles(null, L.rosStatus(null, true, 0))[0][1], 'N/A');
+});
+
+test('agoText', function () {
+    assert.deepStrictEqual([L.agoText(2), L.agoText(42), L.agoText(125), L.agoText(7300)], ['just now', '42 s ago', '2 min ago', '2 h 1 min ago']);
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 

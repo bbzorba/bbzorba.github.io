@@ -144,6 +144,11 @@ sequenceDiagram
   shows up here without a website change. The i.MX 8M Plus node lives in
   [FRDM-iMX8MPlus-Yocto](https://github.com/bbzorba/FRDM-iMX8MPlus-Yocto/tree/main/apps/home_hub_node).
 
+The Drone/Rover tab also shows a ROS 2 panel from the retained topic
+`<prefix>/rover/ros` (`source: "ros2"`, published by the board's `/fc_mqtt` node only on
+change). It is greyed when the node's last will (`node_online: false`) arrives, the rover
+is offline, or `ts` is older than 10 min. No position is ever published or shown.
+
 `history`, oldest value first, the last one taken at `end`; `null` for a
 missing reading:
 
