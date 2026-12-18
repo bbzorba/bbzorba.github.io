@@ -648,6 +648,24 @@ test('layout: living-broker link has both nodes in both layouts', function () {
     });
 });
 
+test('tall layout: living-broker curve and its label avoid room text', function () {
+    var Lay = L.meshLayout('tall'), link = L.MESH_LINKS.filter(function (l) { return l.id === 'living-broker'; })[0];
+    var boxes = [];
+    L.meshRooms().forEach(function (r) {
+        var t = L.roomText(Lay.rooms[r.id]), end = t.anchor === 'end';
+        [[t.name, 78], [t.empty, r.nodes.length ? 0 : 72]].forEach(function (b) {
+            if (!b[1]) return;
+            boxes.push([end ? b[0][0] - b[1] : b[0][0], b[0][1] - 12, end ? b[0][0] : b[0][0] + b[1], b[0][1] + 3]);
+        });
+    });
+    for (var i = 0; i <= 100; i++) {
+        var p = L.meshPoint(Lay, link, i / 100);
+        boxes.forEach(function (b) { assert.ok(!(p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3]), 'curve at t=' + i / 100 + ' crosses room text ' + b); });
+    }
+    var m = L.meshPoint(Lay, link, Lay.at['living-broker']);   // label pill ~ 150 x 18 centred on m
+    boxes.forEach(function (b) { assert.ok(m[0] + 75 <= b[0] || m[0] - 75 >= b[2] || m[1] + 9 <= b[1] || m[1] - 9 >= b[3], 'label overlaps room text ' + b); });
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 

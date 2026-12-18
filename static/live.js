@@ -1004,7 +1004,7 @@ function meshLayout(kind) {
                  workshop: [28, 525, 304, 175, 'bl'] },
         nodes: { hub: [180, 275, 'left'], living: [104, 425, 'below'], rover: [300, 575, 'left'],
                  m7: [300, 655, 'left'], broker: [290, 60, 'left'] },
-        bend: { 'rover-broker': [400, 300], 'living-broker': [300, 380] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.25 }
+        bend: { 'rover-broker': [400, 300], 'living-broker': [215, 420] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.28 }
     };
     return {
         w: 680, h: 490, r: 24,
