@@ -564,6 +564,90 @@ test('agoText', function () {
     assert.deepStrictEqual([L.agoText(2), L.agoText(42), L.agoText(125), L.agoText(7300)], ['just now', '42 s ago', '2 min ago', '2 h 1 min ago']);
 });
 
+/* ---------- Wi-Fi plant node (<prefix>/living_room/state + status) ---------- */
+
+test('cleanNode: good payload, -1 = no reading, missing ts', function () {
+    var c = L.cleanNode({ ts: 1790000000, fw: '1.4.0', lux: 320.5, moisture: [10, 40, 55, 30, -1, 255], rssi: -61, uptime_s: 99 });
+    assert.deepStrictEqual(c, { ts: 1790000000, fw: '1.4.0', lux: 320.5, rssi: -61, uptime_s: 99, moisture: [10, 40, 55, 30, null, null] });
+    var d = L.cleanNode({ fw: '1.4.0', lux: -1, moisture: [-1, -1, -1, -1, -1, -1], rssi: -70 });
+    assert.strictEqual(d.ts, null); assert.strictEqual(d.lux, null); assert.deepStrictEqual(d.moisture, [null, null, null, null, null, null]);
+    assert.strictEqual(L.cleanNode('x'), null); assert.strictEqual(L.cleanNode([1]), null); assert.strictEqual(L.cleanNode(null), null);
+});
+
+test('cleanNode: bad fields rejected, oversize arrays and strings cut', function () {
+    var c = quiet(function () {
+        return L.cleanNode({ ts: 'x', fw: '1.4.0\n<img src=x>' + new Array(50).join('a'), lux: 1e9, rssi: 5, uptime_s: -3,
+                             moisture: [101, 'a', 50, 1e9, 20, 30, 40, 50, 60] });
+    });
+    assert.strictEqual(c.ts, null); assert.strictEqual(c.lux, null); assert.strictEqual(c.rssi, null); assert.strictEqual(c.uptime_s, null);
+    assert.strictEqual(c.fw.length, 16); assert.ok(c.fw.indexOf('\n') < 0);
+    assert.deepStrictEqual(c.moisture, [null, null, 50, null, 20, 30], 'sliced to NP, bad values -> null');
+    assert.deepStrictEqual(quiet(function () { return L.cleanNode({ moisture: 'wet' }).moisture; }), []);
+});
+
+test('cleanNodeStatus', function () {
+    assert.strictEqual(L.cleanNodeStatus('online'), 'online'); assert.strictEqual(L.cleanNodeStatus(Buffer.from('offline\n')), 'offline');
+    assert.strictEqual(quiet(function () { return L.cleanNodeStatus('<b>hi</b>'); }), null);
+});
+
+var HUBLR = { online: true, lux: 100, age_s: 4, moisture: [1, 2, 3, 4, 5, 6], rssi: -80 };
+function pick(over) {
+    var o = { node: { ts: 1790000000, lux: 5, moisture: [50, 50, 50, 50, 50, 50], rssi: -60, rx: 1790000000000 }, status: 'online',
+              hub: HUBLR, nowS: 1790000030, nowMs: 1790000030000 };
+    for (var k in over) o[k] = over[k];
+    return L.pickLiving(o);
+}
+
+test('pickLiving: fresh node wins over the hub copy', function () {
+    var s = pick({});
+    assert.strictEqual(s.src, 'wifi'); assert.strictEqual(s.lr.online, true); assert.strictEqual(s.lr.rssi, -60);
+    assert.strictEqual(s.lr.age_s, 30);
+    assert.strictEqual(pick({ status: null }).src, 'wifi', 'no status message yet is fine');
+});
+
+test('pickLiving: stale / offline / absent -> hub fallback', function () {
+    assert.strictEqual(pick({ nowS: 1790000000 + L.NODE_STALE_S + 1 }).src, 'hub', 'ts too old');
+    assert.strictEqual(pick({ nowS: 1790000000 + L.NODE_STALE_S - 1 }).src, 'wifi');
+    assert.strictEqual(pick({ status: 'offline' }).src, 'hub', 'last will');
+    assert.strictEqual(pick({ node: null }).src, 'hub', 'absent (production today)');
+    assert.strictEqual(pick({ node: null }).lr, HUBLR);
+    assert.strictEqual(pick({ node: null, hub: undefined }).src, 'none');
+    assert.strictEqual(pick({ node: null, hub: undefined }).lr, undefined);
+    var noTs = { ts: null, moisture: [], rx: 1790000000000 };
+    assert.strictEqual(pick({ node: noTs }).src, 'wifi', 'no ts: receive time counts');
+    assert.strictEqual(pick({ node: noTs, nowMs: 1790000000000 + (L.NODE_STALE_S + 1) * 1000 }).src, 'hub');
+});
+
+test('signalTile: Wi-Fi variant', function () {
+    assert.strictEqual(L.signalTile(-60, true)[0], 'Wi-Fi signal');
+    assert.deepStrictEqual(L.signalTile(-60, true).slice(1), ['-60 dBm', 'lvl-good', 'Good']);
+    assert.strictEqual(L.signalTile(-85, true)[3], 'Weak');
+    assert.strictEqual(L.signalTile(-60)[0], 'Bluetooth signal');
+});
+
+test('meshModel: plant node link = direct MQTT when the node publishes itself, BLE otherwise', function () {
+    var lr = { online: true, lux: 300, moisture: [null, 63, 83, 24, null, null], rssi: -61 };
+    var w = L.meshModel(meshInput({ lr: lr, livingSrc: 'wifi', hubLive: false, env: [null, null, null, null, 300, null, 63, 83, 24, null, null] }));
+    assert.strictEqual(w.nodes.living.online, true, 'live without the hub');
+    assert.deepStrictEqual(w.links['living-broker'], { up: true, text: 'MQTT · Wi-Fi -61 dBm' });
+    assert.strictEqual(w.links['hub-living'].hidden, true); assert.strictEqual(w.links['hub-living'].up, false);
+    assert.strictEqual(w.links['living-broker'].hidden, undefined);
+    assert.strictEqual(w.nodes.living.rows[w.nodes.living.rows.length - 1][0], 'Wi-Fi signal');
+    var b = L.meshModel(meshInput({}));
+    assert.strictEqual(b.links['living-broker'].hidden, true); assert.strictEqual(b.links['living-broker'].up, false);
+    assert.strictEqual(b.links['hub-living'].hidden, undefined); assert.strictEqual(b.links['hub-living'].up, true);
+    var off = L.meshModel(meshInput({ hubLive: false }));
+    assert.strictEqual(off.nodes.living.online, false); assert.strictEqual(off.links['hub-living'].up, false);
+});
+
+test('layout: living-broker link has both nodes in both layouts', function () {
+    ['wide', 'tall'].forEach(function (k) {
+        var Lay = L.meshLayout(k);
+        assert.ok(Lay.nodes.living && Lay.nodes.broker, k);
+        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'living-broker' && l.a === 'living' && l.b === 'broker'; }));
+    });
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 

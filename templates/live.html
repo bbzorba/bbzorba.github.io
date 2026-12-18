@@ -37,7 +37,7 @@
 
     <div id="panel-living" role="tabpanel" aria-labelledby="tab-living" hidden>
         <section class="live-card">
-            <h3>🛋️ Living room <span id="badge-living" class="live-badge off">Offline</span></h3>
+            <h3>🛋️ Living room <span id="badge-living" class="live-badge off">Offline</span> <span id="living-src" class="muted live-src"></span></h3>
             <div class="live-grid live-grid-4" id="living"></div>
         </section>
         <div class="charts-head">
@@ -214,6 +214,8 @@
 .mesh-ble { stroke: var(--mesh-ble); stroke-dasharray: 7 6; }
 .mesh-mqtt { stroke: var(--mesh-mqtt); stroke-dasharray: .5 6; stroke-width: 3.5; }
 .mesh-rpmsg { stroke: var(--mesh-rpmsg); stroke-width: 2; }
+.mesh-link.hidden, .mesh-ll.hidden { display: none; }
+.live-src { font-size: .8rem; font-weight: 400; margin-left: .4rem; }
 .mesh-link.down { stroke: var(--muted); opacity: .35; }
 .mesh-ll rect { fill: var(--surface); stroke: currentColor; stroke-width: 1.2; }
 .mesh-ll text { fill: var(--ink); font: 600 11px var(--font); font-variant-numeric: tabular-nums; }

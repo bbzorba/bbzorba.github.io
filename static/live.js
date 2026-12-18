@@ -91,9 +91,10 @@ var LIGHT_LEVELS = [[50, 'Dark', 'poor'], [500, 'Dim', 'fair'], [2000, 'Moderate
                     [10000, 'Bright', 'good'], [Infinity, 'Very bright', 'fair']];
 // Bluetooth signal of the living-room node as the hub receives it (dBm; hub sends 0 = unknown).
 var BLE_LEVELS = [[-85, 'Weak', 'poor'], [-70, 'Fair', 'fair'], [Infinity, 'Good', 'good']];
-function signalTile(rssi) {
-    var v = ranged(rssi, -127, -1), r = v === null ? null : rate(BLE_LEVELS, v);
-    return ['Bluetooth signal', v === null ? 'N/A' : v + ' dBm', r ? 'lvl-' + r[2] : 'na', r ? r[1] : 'not available'];
+var WIFI_LEVELS = [[-80, 'Weak', 'poor'], [-67, 'Fair', 'fair'], [Infinity, 'Good', 'good']];
+function signalTile(rssi, wifi) {
+    var v = ranged(rssi, -127, -1), r = v === null ? null : rate(wifi ? WIFI_LEVELS : BLE_LEVELS, v);
+    return [wifi ? 'Wi-Fi signal' : 'Bluetooth signal', v === null ? 'N/A' : v + ' dBm', r ? 'lvl-' + r[2] : 'na', r ? r[1] : 'not available'];
 }
 function rate(table, v) {
     for (var i = 0; i < table.length; i++) if (v < table[i][0]) return table[i];
@@ -246,6 +247,47 @@ function level(i, v) {
     if (v <= s.good[1]) return ['good', s.labels[2]];
     if (v <= s.fair[1]) return ['fair', s.labels[3]];
     return ['poor', s.labels[4]];
+}
+
+/* ---------- the Wi-Fi plant node (publishes directly to the broker) ---------- */
+
+var NODE_STALE_S = 180;   // node publishes every 60 s: fresh for ~3 min (ts, or receive time if its clock is not synced yet)
+
+// <prefix>/living_room/state: {"ts"?,"fw","lux","moisture":[6],"rssi","uptime_s"}; -1 = no reading
+function cleanNode(m) {
+    if (!isObj(m)) return null;
+    var out = { ts: ranged(m.ts, 1.6e9, 4e9), fw: text(m.fw, 16), lux: ranged(m.lux, 0, 100000),
+                rssi: ranged(m.rssi, -127, -1), uptime_s: ranged(m.uptime_s, 0, 1e10), moisture: [] };
+    if (m.ts !== undefined && m.ts !== null && out.ts === null) warn('living_room/state.ts', m.ts);
+    if (m.lux !== undefined && m.lux !== null && !noReading(m.lux) && out.lux === null) warn('living_room/state.lux', m.lux);
+    if (m.rssi !== undefined && m.rssi !== null && out.rssi === null) warn('living_room/state.rssi', m.rssi);
+    if (Array.isArray(m.moisture)) {
+        out.moisture = m.moisture.slice(0, NP).map(function (x, k) {
+            var v = moist(x);
+            if (v === null && !noReading(x)) warn('living_room/state.moisture[' + k + ']', x);
+            return v;
+        });
+    } else if (m.moisture !== undefined) warn('living_room/state.moisture', 'not an array');
+    return out;
+}
+
+// <prefix>/living_room/status payload -> 'online' | 'offline' | null
+function cleanNodeStatus(s) {
+    s = String(s).trim();
+    if (s === 'online' || s === 'offline') return s;
+    warn('living_room/status', s.slice(0, 20));
+    return null;
+}
+
+// Which data the Living room shows: the node's own (fresh, not 'offline') wins over the hub's copy.
+// o = { node: cleanNode() + rx (receive time, ms), status, hub: state.living_room, nowS, nowMs }
+// -> { src: 'wifi' | 'hub' | 'none', lr: { online, lux, age_s, moisture, rssi } | undefined }
+function pickLiving(o) {
+    var n = o.node, fresh = !!n && o.status !== 'offline' &&
+        (n.ts !== null ? o.nowS - n.ts < NODE_STALE_S : o.nowMs - n.rx < NODE_STALE_S * 1000);
+    if (fresh) return { src: 'wifi', lr: { online: true, lux: n.lux, age_s: n.ts !== null ? Math.max(0, o.nowS - n.ts) : (o.nowMs - n.rx) / 1000,
+                                         moisture: n.moisture, rssi: n.rssi } };
+    return o.hub ? { src: 'hub', lr: o.hub } : { src: 'none', lr: undefined };
 }
 
 // Room values (NV of them) from a state object; null where not available.
@@ -502,20 +544,35 @@ function renderEnv() {
     }));
 }
 
-function render(state) {
-    lastState = state;
-    var h = state.hub || {};
-    var lr = state.living_room;
+var lastState = {};
+var nodeLiving = null, nodeStatus = null, livingSel = { src: 'none' }, livingKey = '';
+
+// Living room: the Wi-Fi node's data when fresh, else the hub's copy (BLE node)
+function applyLiving(force) {
+    var sel = pickLiving({ node: nodeLiving, status: nodeStatus, hub: lastState.living_room, nowS: nowS(), nowMs: Date.now() });
+    var key = JSON.stringify(sel);
+    if (!force && key === livingKey) return false;
+    livingKey = key; livingSel = sel;
+    var lr = sel.lr, wifi = sel.src === 'wifi';
     living = lr ? { online: lr.online, age_s: lr.age_s } : { online: false, age_s: null };
-    latest = envValues(state.env, lr && lr.online ? lr.lux : null, lr && lr.online ? lr.moisture : null);
+    latest = envValues(lastState.env, lr && lr.online ? lr.lux : null, lr && lr.online ? lr.moisture : null);
     renderEnv();
     var rows = [];
     var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
     rows.push(['Light', lx === null ? 'N/A' : fmtVal(4, lx), lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']);
     document.getElementById('living').innerHTML = tiles(rows.concat(plantTiles(lr && lr.online ? lr.moisture : null),
-                                                             [signalTile(lr ? lr.rssi : null)]));
-    fresh.env = !!(state.env && state.env.ok !== false);
+                                                             [signalTile(lr ? lr.rssi : null, wifi)]));
+    var src = document.getElementById('living-src');
+    if (src) src.textContent = wifi ? 'via Wi-Fi (direct)' : sel.src === 'hub' ? 'via hub (BLE)' : '';
     fresh.living = !!(lr && lr.online);
+    return true;
+}
+
+function render(state) {
+    lastState = state;
+    var h = state.hub || {};
+    applyLiving(true);
+    fresh.env = !!(state.env && state.env.ok !== false);
     document.getElementById('hub').innerHTML = tiles([
         ['Chip temperature', num(h.chip_temp_c) === null ? 'N/A' : fixed(h.chip_temp_c, 1) + ' °C'],
         ['CPU load', num(h.cpu_load_pct) === null ? 'N/A' : fixed(h.cpu_load_pct, 1) + ' %'],
@@ -918,6 +975,7 @@ var MESH_NODES = [
 ];
 var MESH_LINKS = [
     { id: 'hub-living', a: 'hub', b: 'living', type: 'ble' },
+    { id: 'living-broker', a: 'living', b: 'broker', type: 'mqtt' },   // only drawn while the Wi-Fi node publishes itself
     { id: 'rover-hub', a: 'rover', b: 'hub', type: 'wifi' },
     { id: 'rover-m7', a: 'rover', b: 'm7', type: 'rpmsg' },
     { id: 'hub-broker', a: 'hub', b: 'broker', type: 'mqtt' },
@@ -946,7 +1004,7 @@ function meshLayout(kind) {
                  workshop: [28, 525, 304, 175, 'bl'] },
         nodes: { hub: [180, 275, 'left'], living: [104, 425, 'below'], rover: [300, 575, 'left'],
                  m7: [300, 655, 'left'], broker: [290, 60, 'left'] },
-        bend: { 'rover-broker': [400, 300] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85 }
+        bend: { 'rover-broker': [400, 300], 'living-broker': [300, 380] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.25 }
     };
     return {
         w: 680, h: 490, r: 24,
@@ -957,7 +1015,7 @@ function meshLayout(kind) {
                  workshop: [256, 320, 264, 155, 'bl'] },
         nodes: { hub: [128, 228, 'below'], living: [345, 225, 'right'], rover: [320, 368, 'below'],
                  m7: [450, 400, 'below'], broker: [610, 98, 'above'] },
-        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300] }, at: { 'rover-broker': 0.6 }
+        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55 }
     };
 }
 
@@ -1000,7 +1058,8 @@ function dBm(v) { return v === null ? 'N/A' : fixed(v, 0) + ' dBm'; }
 function meshModel(o) {
     o = o || {};
     var env = o.env || blank(), h = o.hub || {}, lr = o.lr || null, hubOn = !!o.hubLive;
-    var livOn = hubOn && !!(lr && lr.online), roverDirect = !!o.roverDirect, roverHub = hubOn && !!o.roverViaHub;
+    var viaWifi = o.livingSrc === 'wifi';   // the plant node's own Wi-Fi/MQTT data, not the hub's BLE copy
+    var livOn = (viaWifi || hubOn) && !!(lr && lr.online), roverDirect = !!o.roverDirect, roverHub = hubOn && !!o.roverViaHub;
     var roverOn = roverDirect || roverHub, brokerOn = !!o.brokerUp;
     var bleRssi = lr ? ranged(lr.rssi, -127, -1) : null, hubRssi = ranged(h.rssi, -150, 0);
     function pct(v) { v = ranged(v, 0, 100); return v === null ? 'N/A' : fixed(v, 0) + ' %'; }
@@ -1022,7 +1081,7 @@ function meshModel(o) {
     var rows = {
         hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
               ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)]],
-        living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], ['BLE signal', dBm(livOn ? bleRssi : null)]]),
+        living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], [viaWifi ? 'Wi-Fi signal' : 'BLE signal', dBm(livOn ? bleRssi : null)]]),
         rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
                 ['GPS', tiles['GPS fix']], ['CPU', tiles['CPU temperature']], ['Wi-Fi signal', tiles['Wi-Fi signal']]],
         m7: [['State', fc.word], ['Last data', fc.data], ['Health', tiles['Sensor health']]],
@@ -1039,17 +1098,22 @@ function meshModel(o) {
                 rows[n.id].map(function (r) { return r[0] + ' ' + r[1]; }).join(', ') };
     });
     var lk = {
-        'hub-living': [livOn, 'BLE' + (livOn && bleRssi !== null ? ' · ' + bleRssi + ' dBm' : '')],
+        'hub-living': [livOn && !viaWifi, 'BLE' + (livOn && !viaWifi && bleRssi !== null ? ' · ' + bleRssi + ' dBm' : '')],
+        'living-broker': [livOn && viaWifi, 'MQTT' + (livOn && viaWifi && bleRssi !== null ? ' · Wi-Fi ' + bleRssi + ' dBm' : '')],
         'rover-hub': [roverHub, 'Wi-Fi' + (roverHub && wifi !== null ? ' · ' + fixed(wifi, 0) + ' dBm' : '')],
         'rover-m7': [fc.running, 'RPMsg'],
         'hub-broker': [hubOn, 'MQTT' + (hubOn && hubRssi !== null ? ' · Wi-Fi ' + hubRssi + ' dBm' : '')],
         'rover-broker': [roverDirect, 'MQTT']
     };
-    MESH_LINKS.forEach(function (l) { out.links[l.id] = { up: lk[l.id][0], text: lk[l.id][1] }; });
+    MESH_LINKS.forEach(function (l) {
+        out.links[l.id] = { up: lk[l.id][0], text: lk[l.id][1] };
+        // the plant node has either the BLE link to the hub or the direct MQTT link: draw only the one in use
+        if (l.id === 'hub-living' && viaWifi || l.id === 'living-broker' && !viaWifi) out.links[l.id].hidden = true;
+    });
     return out;
 }
 
-var mesh = null, brokerUp = false, lastState = {};   // mesh: { el, kind, key, open, pinned }
+var mesh = null, brokerUp = false;   // mesh: { el, kind, key, open, pinned }
 var SVGNS = 'http://www.w3.org/2000/svg';
 
 function svgEl(name, attrs, parent) {
@@ -1115,7 +1179,7 @@ function hubLive() {
 
 function currentMesh() {
     var r = currentRover();
-    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: lastState.living_room,
+    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: livingSel.lr, livingSrc: livingSel.src,
         rover: r, roverDirect: !!(directRover && directRover.online), roverViaHub: !!(hubRover && hubRover.online),
         age: lastMsg ? Math.max(0, (Date.now() - lastMsg) / 1000) : null });
 }
@@ -1136,9 +1200,9 @@ function renderMesh() {
     });
     MESH_LINKS.forEach(function (l) {
         var d = m.links[l.id];
-        svg.querySelector('[data-link="' + l.id + '"]').setAttribute('class', 'mesh-link mesh-' + l.type + (d.up ? ' up' : ' down'));
+        svg.querySelector('[data-link="' + l.id + '"]').setAttribute('class', 'mesh-link mesh-' + l.type + (d.up ? ' up' : ' down') + (d.hidden ? ' hidden' : ''));
         var g = svg.querySelector('[data-ll="' + l.id + '"]'), t = g.querySelector('text'), rc = g.querySelector('rect');
-        g.setAttribute('class', 'mesh-ll mesh-' + l.type + (d.up ? ' up' : ' down'));
+        g.setAttribute('class', 'mesh-ll mesh-' + l.type + (d.up ? ' up' : ' down') + (d.hidden ? ' hidden' : ''));
         t.textContent = d.text;
         var tw = 0;
         try { tw = t.getComputedTextLength(); } catch (err) { }
@@ -1622,13 +1686,15 @@ function showStatus() {
     // the hub's own panels show its last readings greyed out once they are stale;
     // the Drone/Rover tab goes N/A by itself (it can also be live on its own topic)
     var stale = hubOnline === false || (age !== null && !live);
+    if (applyLiving(false)) drawCharts();   // the Wi-Fi node went stale / came back
+    var wifiLiv = livingSel.src === 'wifi';
     ['bedroom', 'living', 'hub'].forEach(function (k) {
         var p = document.getElementById('panel-' + k);
-        if (p) p.classList.toggle('stale', stale);
+        if (p) p.classList.toggle('stale', stale && !(k === 'living' && wifiLiv));
     });
     renderRover();   // also redraws the topology, from the same rover state as the badge
     setBadge('badge-env', live && fresh.env);
-    setBadge('badge-living', live && fresh.living);
+    setBadge('badge-living', (wifiLiv || live) && fresh.living);
     setBadge('badge-hub', live);
     setBadge('badge-rover', fresh.rover);
     if (hubOnline === false) {
@@ -1659,10 +1725,14 @@ function start() {
         document.getElementById('status').textContent = 'Connected, waiting for data…';
         brokerUp = true; renderMesh();
         client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history', PREFIX + '/history/+',
-                          PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros']);
+                          PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros',
+                          PREFIX + '/living_room/state', PREFIX + '/living_room/status']);
     });
     client.on('message', function (topic, payload, packet) {
-        if (topic === PREFIX + '/status') {
+        if (topic === PREFIX + '/living_room/status') {
+            if (payload.length <= 32) nodeStatus = cleanNodeStatus(payload); else warn('living_room/status', 'too long');
+            applyLiving(false);
+        } else if (topic === PREFIX + '/status') {
             // After a restart the broker can deliver the old connection's last
             // will ("offline") after the new "online". Readings from the last
             // OFFLINE_S (90 s) prove the hub is up, so they outrank that message.
@@ -1676,6 +1746,10 @@ function start() {
                     var ros = cleanRos(msg);
                     if (ros) directRos = ros; else warn('ros', 'invalid payload');
                     renderRos();
+                } else if (topic === PREFIX + '/living_room/state') {
+                    var nd = cleanNode(msg);
+                    if (nd) { nd.rx = Date.now(); nodeLiving = nd; } else warn('living_room/state', 'invalid payload');
+                    applyLiving(false);
                 } else if (topic === PREFIX + '/rover/state') {
                     directRover = cleanRover(msg) || directRover;
                     renderRover(); showStatus();
@@ -1716,7 +1790,7 @@ function start() {
 // In a browser: run. Under Node (tests/live.test.js): export the pure functions.
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
-        plantTiles: plantTiles, cleanState: cleanState, envValues: envValues, storedPoints: storedPoints,
+        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
