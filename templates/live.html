@@ -18,6 +18,7 @@
 <div class="live-tabs" role="tablist" aria-label="Live Lab views">
     <button type="button" role="tab" id="tab-bedroom" aria-controls="panel-bedroom" aria-selected="true">🛏️ Bedroom</button>
     <button type="button" role="tab" id="tab-living" aria-controls="panel-living" aria-selected="false" tabindex="-1">🛋️ Living room</button>
+    <button type="button" role="tab" id="tab-bathroom" aria-controls="panel-bathroom" aria-selected="false" tabindex="-1">🚿 Bathroom</button>
     <button type="button" role="tab" id="tab-rover" aria-controls="panel-rover" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
     <button type="button" role="tab" id="tab-hub" aria-controls="panel-hub" aria-selected="false" tabindex="-1">📶 Hub</button>
 </div>
@@ -45,6 +46,17 @@
             <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: good light and the OK soil moisture for the plants. Soil moisture: select a plant's name to highlight it and show only its range.</p>
         </div>
         <div class="charts live-plants" id="charts-living"></div>
+    </div>
+
+    <div id="panel-bathroom" role="tabpanel" aria-labelledby="tab-bathroom" hidden>
+        <section class="live-card" id="bath-card">
+            <h3>🚿 Bathroom <span id="badge-bath" class="live-badge off">Offline</span>
+                <span id="bath-alarm" class="live-alarm" role="alert" hidden></span>
+                <span id="bath-age" class="muted live-src"></span></h3>
+            <div class="live-grid live-grid-4" id="bath"></div>
+            <p class="muted" id="bath-last"></p>
+            <p class="muted bath-note">Renesas RX140 with an ESP-01S Wi-Fi module and an MQ gas sensor, reporting straight to the broker every 60 seconds (and at once when the alarm changes). MQ sensor, relative reading, not a certified gas/CO alarm.</p>
+        </section>
     </div>
 
     <div id="panel-rover" role="tabpanel" aria-labelledby="tab-rover" hidden>
@@ -215,6 +227,12 @@
 .mesh-mqtt { stroke: var(--mesh-mqtt); stroke-dasharray: .5 6; stroke-width: 3.5; }
 .mesh-rpmsg { stroke: var(--mesh-rpmsg); stroke-width: 2; }
 .mesh-link.hidden, .mesh-ll.hidden { display: none; }
+.live-alarm { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 3px 12px; border-radius: 999px; font: 700 .85rem var(--font); letter-spacing: .05em; background: var(--bad); color: #fff; animation: live-alarm 1.2s ease-in-out infinite; }
+.live-alarm[hidden] { display: none; }
+@keyframes live-alarm { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .live-alarm { animation: none; } }
+#bath-card.alarm { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
+.bath-note { font-size: .78rem; margin-bottom: 0; }
 .live-src { font-size: .8rem; font-weight: 400; margin-left: .4rem; }
 .mesh-link.down { stroke: var(--muted); opacity: .35; }
 .mesh-ll rect { fill: var(--surface); stroke: currentColor; stroke-width: 1.2; }

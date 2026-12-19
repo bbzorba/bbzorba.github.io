@@ -183,10 +183,33 @@ and its range is set for that.
 
 The Hub tab also draws the home network as an SVG "mesh topology" (house
 with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
-node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
+node, bathroom gas node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
 broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
+
+### Bathroom tab (RX140 + ESP-01S gas node)
+
+The bathroom node (Renesas RX140, ESP-01S Wi-Fi module, MQ gas sensor)
+publishes by itself over MQTT/TLS, no hub involved; the page subscribes
+to two topics:
+
+- `<prefix>/bathroom/status`: retained `online` / `offline` (last will).
+- `<prefix>/bathroom/state`: retained JSON every 60 s and on alarm change:
+  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"gas_mv" (-1 = sensor
+  error),"gas_alarm":0|1,"warmup":0|1,"ack":0|1,"sw1":count}`.
+
+`cleanBath()` validates every field (types, ranges, flags only 0/1, unknown
+fields dropped, payload size capped like the others). `pickBath()` decides
+online/offline the same way as the Wi-Fi plant node: offline on the last
+will or when the state is older than 180 s (its `ts` on the hub-synchronised
+clock, else the receive time). `bathModel()` builds the tiles: gas sensor
+(`1.23 V (relative)`, "warming up", "sensor error"), gas alarm (with
+"acknowledged"), Wi-Fi signal, firmware, uptime, button presses. A stale
+alarm is never shown while the node is offline. The card says it is an MQ
+sensor with a relative reading, not a certified gas/CO alarm. The node also
+appears in the Bathroom of the topology with a direct MQTT link to the
+broker. No history chart: the node's values are not stored client-side.
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
