@@ -297,37 +297,34 @@ function pickLiving(o) {
     return o.hub ? { src: 'hub', lr: o.hub } : { src: 'none', lr: undefined };
 }
 
-/* ---------- the kitchen node (RX140 + ESP-01S, publishes directly to the broker) ---------- */
+/* ---------- the bathroom node (RX140 + ESP-01S, publishes directly to the broker) ---------- */
 
-// <prefix>/kitchen/state: {"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"gas_mv" (-1 = sensor error),
-//                           "gas_alarm":0|1,"warmup":0|1,"ack":0|1,"sw1":count}
+// <prefix>/bathroom/state: {"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"lux" (-1 = no reading),
+//                           "gas_mv" (-1 = no gas sensor fitted),"gas_alarm":0|1,"warmup":0|1,"ack":0|1,"sw1":count}
 function flag01(v, name) {
     if (v === 0 || v === 1) return v;
-    if (v !== undefined && v !== null) warn('kitchen/state.' + name, v);
+    if (v !== undefined && v !== null) warn('bathroom/state.' + name, v);
     return null;
 }
-function cleanKitchen(m) {
+function cleanBathroom(m) {
     if (!isObj(m)) return null;
     var out = { fw: text(m.fw, 16), uptime_s: ranged(m.uptime_s, 0, 1e10), ts: ranged(m.ts, 1.6e9, 4e9),
-                rssi: ranged(m.rssi, -127, -1), gas_mv: null, gas_err: false,
+                rssi: ranged(m.rssi, -127, -1), lux: ranged(m.lux, 0, 100000), gas_mv: ranged(m.gas_mv, 0, 10000),
                 gas_alarm: flag01(m.gas_alarm, 'gas_alarm'), warmup: flag01(m.warmup, 'warmup'), ack: flag01(m.ack, 'ack'),
                 sw1: ranged(m.sw1, 0, 1e9) };
-    if (m.ts !== undefined && m.ts !== null && out.ts === null) warn('kitchen/state.ts', m.ts);
-    if (m.rssi !== undefined && m.rssi !== null && m.rssi !== 0 && out.rssi === null) warn('kitchen/state.rssi', m.rssi);
-    if (m.uptime_s !== undefined && m.uptime_s !== null && out.uptime_s === null) warn('kitchen/state.uptime_s', m.uptime_s);
-    if (m.sw1 !== undefined && m.sw1 !== null && out.sw1 === null) warn('kitchen/state.sw1', m.sw1);
-    if (m.gas_mv === -1) out.gas_err = true;
-    else {
-        out.gas_mv = ranged(m.gas_mv, 0, 10000);
-        if (m.gas_mv !== undefined && m.gas_mv !== null && out.gas_mv === null) warn('kitchen/state.gas_mv', m.gas_mv);
-    }
+    if (m.ts !== undefined && m.ts !== null && out.ts === null) warn('bathroom/state.ts', m.ts);
+    if (m.rssi !== undefined && m.rssi !== null && m.rssi !== 0 && out.rssi === null) warn('bathroom/state.rssi', m.rssi);
+    if (m.uptime_s !== undefined && m.uptime_s !== null && out.uptime_s === null) warn('bathroom/state.uptime_s', m.uptime_s);
+    if (m.sw1 !== undefined && m.sw1 !== null && out.sw1 === null) warn('bathroom/state.sw1', m.sw1);
+    if (m.lux !== undefined && m.lux !== null && !noReading(m.lux) && out.lux === null) warn('bathroom/state.lux', m.lux);
+    if (m.gas_mv !== undefined && m.gas_mv !== null && !noReading(m.gas_mv) && out.gas_mv === null) warn('bathroom/state.gas_mv', m.gas_mv);
     return out;
 }
 
 // Online = a status other than 'offline' and a state that is not older than NODE_STALE_S
 // (its ts on the hub-synchronised clock, else the time it was received).
-// o = { node: cleanKitchen() + rx (ms), status, nowS, nowMs } -> cleanKitchen() fields + { online, age_s } | { online: false, age_s: null | s, last: node }
-function pickKitchen(o) {
+// o = { node: cleanBathroom() + rx (ms), status, nowS, nowMs } -> cleanBathroom() fields + { online, age_s } | { online: false, age_s: null | s, last: node }
+function pickBathroom(o) {
     var n = o.node;
     if (!n) return { online: false, age_s: null, last: null };
     var age = n.ts !== null ? Math.max(0, o.nowS - n.ts) : Math.max(0, (o.nowMs - n.rx) / 1000);
@@ -338,23 +335,25 @@ function pickKitchen(o) {
     return sel;
 }
 
-// The Kitchen card from pickKitchen(): { alarm: text or '', tiles: [[name, value, class, word, note]] }
-function kitchenModel(sel) {
+// The Bathroom card from pickBathroom(): { alarm: text or '', tiles: [[name, value, class, word, note]] }
+// Gas tiles only when a gas sensor is fitted (gas_mv >= 0); the RX140 bathroom node carries a TSL2591 light sensor.
+function bathroomModel(sel) {
     var on = !!(sel && sel.online);
-    var alarm = on && sel.gas_alarm === 1 ? 'ALARM' + (sel.ack === 1 ? ' · acknowledged' : '') : '';
-    var gas;
-    if (!on) gas = ['Gas sensor', 'N/A', 'na', 'not available'];
-    else if (sel.gas_err) gas = ['Gas sensor', 'sensor error', 'lvl-poor', 'check the sensor wiring'];
-    else if (sel.warmup === 1) gas = ['Gas sensor', 'warming up', 'lvl-fair', 'the MQ heater needs a few minutes'];
-    else if (sel.gas_mv === null) gas = ['Gas sensor', 'N/A', 'na', 'not available'];
-    else gas = ['Gas sensor', fixed(sel.gas_mv / 1000, 2) + ' V (relative)', sel.gas_alarm === 1 ? 'lvl-poor' : 'lvl-good', sel.gas_alarm === 1 ? 'Alarm' : 'Normal'];
-    var al = !on || sel.gas_alarm === null ? ['Gas alarm', 'N/A', 'na', 'not available']
-        : sel.gas_alarm === 1 ? ['Gas alarm', 'ALARM', 'lvl-poor', sel.ack === 1 ? 'acknowledged' : 'not acknowledged']
-        : ['Gas alarm', 'Clear', 'lvl-good', 'no alarm'];
-    var t = [gas, al, signalTile(on ? sel.rssi : null, true),
+    var gasOn = on && sel.gas_mv !== null;
+    var alarm = gasOn && sel.gas_alarm === 1 ? 'ALARM' + (sel.ack === 1 ? ' · acknowledged' : '') : '';
+    var lx = on ? sel.lux : null, lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
+    var t = [['Light', lx === null ? 'N/A' : fixed(lx, 1) + ' lx', lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']];
+    if (gasOn) {
+        if (sel.warmup === 1) t.push(['Gas sensor', 'warming up', 'lvl-fair', 'the MQ heater needs a few minutes']);
+        else t.push(['Gas sensor', fixed(sel.gas_mv / 1000, 2) + ' V (relative)', sel.gas_alarm === 1 ? 'lvl-poor' : 'lvl-good', sel.gas_alarm === 1 ? 'Alarm' : 'Normal']);
+        t.push(sel.gas_alarm === null ? ['Gas alarm', 'N/A', 'na', 'not available']
+            : sel.gas_alarm === 1 ? ['Gas alarm', 'ALARM', 'lvl-poor', sel.ack === 1 ? 'acknowledged' : 'not acknowledged']
+            : ['Gas alarm', 'Clear', 'lvl-good', 'no alarm']);
+    }
+    t.push(signalTile(on ? sel.rssi : null, true),
         ['Firmware', on && sel.fw ? sel.fw : 'N/A'],
         ['Uptime', on && sel.uptime_s !== null ? duration(sel.uptime_s) : 'N/A'],
-        ['Button presses', on && sel.sw1 !== null ? String(sel.sw1) : 'N/A']];
+        ['Button presses', on && sel.sw1 !== null ? String(sel.sw1) : 'N/A']);
     return { alarm: alarm, tiles: t };
 }
 
@@ -664,28 +663,28 @@ function applyLiving(force) {
     return true;
 }
 
-var nodeKitchen = null, kitchenStatus = null, kitchenSel = { online: false, age_s: null, last: null }, kitchenKey = '';
+var nodeBathroom = null, bathroomStatus = null, bathroomSel = { online: false, age_s: null, last: null }, bathroomKey = '';
 
-// Kitchen card: the node publishes on its own; offline on its last will or after NODE_STALE_S without a state
-function applyKitchen(force) {
-    var sel = pickKitchen({ node: nodeKitchen, status: kitchenStatus, nowS: nowS(), nowMs: Date.now() });
-    var m = kitchenModel(sel), key = JSON.stringify([sel.online, sel.last ? sel.last.gas_alarm : null, sel.last ? sel.last.ack : null, nodeKitchen && nodeKitchen.rx, m]);
-    var age = document.getElementById('kitchen-age');
+// Bathroom card: the node publishes on its own; offline on its last will or after NODE_STALE_S without a state
+function applyBathroom(force) {
+    var sel = pickBathroom({ node: nodeBathroom, status: bathroomStatus, nowS: nowS(), nowMs: Date.now() });
+    var m = bathroomModel(sel), key = JSON.stringify([sel.online, sel.last ? sel.last.gas_alarm : null, sel.last ? sel.last.ack : null, nodeBathroom && nodeBathroom.rx, m]);
+    var age = document.getElementById('bathroom-age');
     if (age) age.textContent = sel.age_s === null ? '' : 'updated ' + agoText(sel.age_s);
-    if (!force && key === kitchenKey) return false;
-    kitchenKey = key; kitchenSel = sel;
-    var el = document.getElementById('kitchen');
+    if (!force && key === bathroomKey) return false;
+    bathroomKey = key; bathroomSel = sel;
+    var el = document.getElementById('bathroom');
     if (el) el.innerHTML = tiles(m.tiles);
-    var al = document.getElementById('kitchen-alarm'), card = document.getElementById('kitchen-card');
+    var al = document.getElementById('bathroom-alarm'), card = document.getElementById('bathroom-card');
     if (al) { al.textContent = m.alarm; al.hidden = !m.alarm; }
     if (card) card.classList.toggle('alarm', !!m.alarm);
-    var why = document.getElementById('kitchen-last');
+    var why = document.getElementById('bathroom-last');
     if (why) {
         var l = sel.last;
         why.textContent = !sel.online && l && l.gas_alarm === 1 ? 'Last report before going offline: gas alarm was active.'
-            : !sel.online ? 'On hold - no sensor fitted' : '';
+            : '';
     }
-    setBadge('badge-kitchen', sel.online);
+    setBadge('badge-bathroom', sel.online);
     renderMesh();
     return true;
 }
@@ -1078,7 +1077,7 @@ var ROOMS = [
     { id: 'bedroom', name: 'Bedroom' },
     { id: 'living', name: 'Living room' },
     { id: 'study', name: 'Study room' },
-    { id: 'kitchen', name: 'Kitchen' },
+    { id: 'bathroom', name: 'Bathroom' },
     { id: 'workshop', name: 'Workshop' }
 ];
 
@@ -1091,7 +1090,7 @@ function roomName(id) {
 var MESH_NODES = [
     { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'bedroom', icon: '📶' },
     { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil + MQ-2 gas sensors', room: 'living', icon: '🌿' },
-    { id: 'kitchen', name: 'Gas node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · MQ gas sensor', room: 'kitchen', icon: '🍳' },
+    { id: 'bathroom', name: 'Light node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · TSL2591 light sensor', room: 'bathroom', icon: '🛁' },
     { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · Linux on the A53s', room: 'workshop', icon: '🚁' },
     { id: 'm7', name: 'Flight controller', chip: 'M7', hw: 'Cortex-M7 of the i.MX 8M Plus · ArduPilot', room: 'workshop', icon: '🛩️' },
     { id: 'broker', name: 'MQTT broker', chip: 'internet', hw: 'broker.hivemq.com · this page’s uplink', room: null, icon: '☁️' }
@@ -1099,7 +1098,7 @@ var MESH_NODES = [
 var MESH_LINKS = [
     { id: 'hub-living', a: 'hub', b: 'living', type: 'ble' },
     { id: 'living-broker', a: 'living', b: 'broker', type: 'mqtt' },   // only drawn while the Wi-Fi node publishes itself
-    { id: 'kitchen-broker', a: 'kitchen', b: 'broker', type: 'mqtt' },   // Wi-Fi (ESP-01S) -> MQTT/TLS, no hub involved
+    { id: 'bathroom-broker', a: 'bathroom', b: 'broker', type: 'mqtt' },   // Wi-Fi (ESP-01S) -> MQTT/TLS, no hub involved
     { id: 'rover-hub', a: 'rover', b: 'hub', type: 'wifi' },
     { id: 'rover-m7', a: 'rover', b: 'm7', type: 'rpmsg' },
     { id: 'hub-broker', a: 'hub', b: 'broker', type: 'mqtt' },
@@ -1123,23 +1122,23 @@ function meshLayout(kind) {
         w: 360, h: 715, r: 24,
         roof: [[12, 205], [180, 122], [348, 205]], chimney: [258, 130, 24, 60],
         body: [28, 205, 304, 495],
-        rooms: { bedroom: [28, 205, 204, 140, 'tl'], kitchen: [232, 205, 100, 140, 'bl'],
+        rooms: { bedroom: [28, 205, 204, 140, 'tl'], bathroom: [232, 205, 100, 140, 'bl'],
                  living: [28, 345, 152, 180, 'bl'], study: [180, 345, 152, 180, 'tr'],
                  workshop: [28, 525, 304, 175, 'bl'] },
         nodes: { hub: [180, 275, 'left'], living: [104, 425, 'below'], rover: [300, 575, 'left'],
-                 m7: [300, 655, 'left'], broker: [290, 60, 'left'], kitchen: [282, 255, 'below'] },
-        bend: { 'rover-broker': [400, 300], 'living-broker': [215, 420] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.28, 'kitchen-broker': 0.3 }
+                 m7: [300, 655, 'left'], broker: [290, 60, 'left'], bathroom: [282, 255, 'below'] },
+        bend: { 'rover-broker': [400, 300], 'living-broker': [215, 420] }, at: { 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.28, 'bathroom-broker': 0.3 }
     };
     return {
         w: 680, h: 490, r: 24,
         roof: [[18, 150], [278, 40], [538, 150]], chimney: [400, 62, 24, 60],
         body: [36, 150, 484, 325],
         rooms: { bedroom: [36, 150, 184, 170, 'bl'], living: [220, 150, 300, 170, 'tl'],
-                 kitchen: [36, 320, 110, 155, 'bl'], study: [146, 320, 110, 155, 'bl'],
+                 bathroom: [36, 320, 110, 155, 'bl'], study: [146, 320, 110, 155, 'bl'],
                  workshop: [256, 320, 264, 155, 'bl'] },
         nodes: { hub: [128, 228, 'below'], living: [345, 225, 'right'], rover: [320, 368, 'below'],
-                 m7: [450, 400, 'below'], broker: [610, 98, 'above'], kitchen: [91, 385, 'below'] },
-        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300], 'kitchen-broker': [560, 330] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55, 'kitchen-broker': 0.2 }
+                 m7: [450, 400, 'below'], broker: [610, 98, 'above'], bathroom: [91, 385, 'below'] },
+        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300], 'bathroom-broker': [560, 330] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55, 'bathroom-broker': 0.2 }
     };
 }
 
@@ -1185,7 +1184,7 @@ function meshModel(o) {
     var viaWifi = o.livingSrc === 'wifi';   // the plant node's own Wi-Fi/MQTT data, not the hub's BLE copy
     var livOn = (viaWifi || hubOn) && !!(lr && lr.online), roverDirect = !!o.roverDirect, roverHub = hubOn && !!o.roverViaHub;
     var roverOn = roverDirect || roverHub, brokerOn = !!o.brokerUp;
-    var bt = o.kitchen && o.kitchen.online ? o.kitchen : null, bm = kitchenModel(bt);
+    var bt = o.bathroom && o.bathroom.online ? o.bathroom : null, bm = bathroomModel(bt);
     var bleRssi = lr ? ranged(lr.rssi, -127, -1) : null, hubRssi = ranged(h.rssi, -150, 0);
     function pct(v) { v = ranged(v, 0, 100); return v === null ? 'N/A' : fixed(v, 0) + ' %'; }
     var plants = [];
@@ -1207,14 +1206,14 @@ function meshModel(o) {
         hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
               ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)]],
         living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], [viaWifi ? 'Wi-Fi signal' : 'BLE signal', dBm(livOn ? bleRssi : null)]]),
-        kitchen: [['Gas sensor', bt ? bm.tiles[0][1] : 'N/A'], ['Gas alarm', bm.tiles[1][1]], ['Wi-Fi signal', dBm(bt ? bt.rssi : null)]],
+        bathroom: [['Light', bm.tiles[0][1]], ['Wi-Fi signal', dBm(bt ? bt.rssi : null)]],
         rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
                 ['GPS', tiles['GPS fix']], ['CPU', tiles['CPU temperature']], ['Wi-Fi signal', tiles['Wi-Fi signal']]],
         m7: [['State', fc.word], ['Last data', fc.data], ['Health', tiles['Sensor health']]],
         broker: [['This page', brokerOn ? 'Connected (WSS)' : 'Not connected'], ['Hub uplink', hubOn ? 'MQTT over TLS' : 'Offline'],
                  ['Last state', age === null ? 'none yet' : age < 2 ? 'just now' : age < 120 ? Math.round(age) + ' s ago' : duration(age) + ' ago']]
     };
-    var online = { hub: hubOn, living: livOn, kitchen: !!bt, rover: roverOn, m7: fc.running, broker: brokerOn };
+    var online = { hub: hubOn, living: livOn, bathroom: !!bt, rover: roverOn, m7: fc.running, broker: brokerOn };
     var out = { nodes: {}, links: {} };
     MESH_NODES.forEach(function (n) {
         var on = online[n.id];
@@ -1226,7 +1225,7 @@ function meshModel(o) {
     var lk = {
         'hub-living': [livOn && !viaWifi, 'BLE' + (livOn && !viaWifi && bleRssi !== null ? ' · ' + bleRssi + ' dBm' : '')],
         'living-broker': [livOn && viaWifi, 'MQTT' + (livOn && viaWifi && bleRssi !== null ? ' · Wi-Fi ' + bleRssi + ' dBm' : '')],
-        'kitchen-broker': [!!bt, 'MQTT' + (bt && bt.rssi !== null ? ' · Wi-Fi ' + bt.rssi + ' dBm' : '')],
+        'bathroom-broker': [!!bt, 'MQTT' + (bt && bt.rssi !== null ? ' · Wi-Fi ' + bt.rssi + ' dBm' : '')],
         'rover-hub': [roverHub, 'Wi-Fi' + (roverHub && wifi !== null ? ' · ' + fixed(wifi, 0) + ' dBm' : '')],
         'rover-m7': [fc.running, 'RPMsg'],
         'hub-broker': [hubOn, 'MQTT' + (hubOn && hubRssi !== null ? ' · Wi-Fi ' + hubRssi + ' dBm' : '')],
@@ -1306,7 +1305,7 @@ function hubLive() {
 
 function currentMesh() {
     var r = currentRover();
-    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: livingSel.lr, livingSrc: livingSel.src, kitchen: kitchenSel,
+    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: livingSel.lr, livingSrc: livingSel.src, bathroom: bathroomSel,
         rover: r, roverDirect: !!(directRover && directRover.online), roverViaHub: !!(hubRover && hubRover.online),
         age: lastMsg ? Math.max(0, (Date.now() - lastMsg) / 1000) : null });
 }
@@ -1435,7 +1434,7 @@ function initMesh() {
     renderMesh();
 }
 
-var TABS = ['bedroom', 'living', 'kitchen', 'rover', 'hub'];
+var TABS = ['bedroom', 'living', 'bathroom', 'rover', 'hub'];
 
 function showTab(name) {
     TABS.forEach(function (k) {
@@ -1825,7 +1824,7 @@ function showStatus() {
     // the Drone/Rover tab goes N/A by itself (it can also be live on its own topic)
     var stale = hubOnline === false || (age !== null && !live);
     if (applyLiving(false)) drawCharts();   // the Wi-Fi node went stale / came back
-    applyKitchen(false);
+    applyBathroom(false);
     var wifiLiv = livingSel.src === 'wifi';
     ['bedroom', 'living', 'hub'].forEach(function (k) {
         var p = document.getElementById('panel-' + k);
@@ -1870,7 +1869,7 @@ function start() {
     loadStore();
     cachedView = loadLast();
     render(cachedView ? cachedView.s : {});   // last known readings at once, marked "cached"
-    applyKitchen(true);
+    applyBathroom(true);
     buildCharts();
     drawCharts();
     showStatus();
@@ -1884,18 +1883,18 @@ function start() {
         client.subscribe([PREFIX + '/history', PREFIX + '/history/+',
                           PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros',
                           PREFIX + '/living_room/state', PREFIX + '/living_room/status',
-                          PREFIX + '/kitchen/state', PREFIX + '/kitchen/status']);
+                          PREFIX + '/bathroom/state', PREFIX + '/bathroom/status']);
     });
     client.on('message', function (topic, payload, packet) {
         if (topic === PREFIX + '/living_room/status') {
             if (payload.length <= 32) nodeStatus = cleanNodeStatus(payload); else warn('living_room/status', 'too long');
             applyLiving(false);
-        } else if (topic === PREFIX + '/kitchen/status') {
+        } else if (topic === PREFIX + '/bathroom/status') {
             if (payload.length <= 32) {
                 var bs = String(payload).trim();
-                if (bs === 'online' || bs === 'offline') kitchenStatus = bs; else warn('kitchen/status', bs.slice(0, 20));
-            } else warn('kitchen/status', 'too long');
-            applyKitchen(false);
+                if (bs === 'online' || bs === 'offline') bathroomStatus = bs; else warn('bathroom/status', bs.slice(0, 20));
+            } else warn('bathroom/status', 'too long');
+            applyBathroom(false);
         } else if (topic === PREFIX + '/status') {
             // After a restart the broker can deliver the old connection's last
             // will ("offline") after the new "online". Readings from the last
@@ -1914,10 +1913,10 @@ function start() {
                     var nd = cleanNode(msg);
                     if (nd) { nd.rx = Date.now(); nodeLiving = nd; } else warn('living_room/state', 'invalid payload');
                     applyLiving(false);
-                } else if (topic === PREFIX + '/kitchen/state') {
-                    var nb = cleanKitchen(msg);
-                    if (nb) { nb.rx = Date.now(); nodeKitchen = nb; } else warn('kitchen/state', 'invalid payload');
-                    applyKitchen(false);
+                } else if (topic === PREFIX + '/bathroom/state') {
+                    var nb = cleanBathroom(msg);
+                    if (nb) { nb.rx = Date.now(); nodeBathroom = nb; } else warn('bathroom/state', 'invalid payload');
+                    applyBathroom(false);
                 } else if (topic === PREFIX + '/rover/state') {
                     directRover = cleanRover(msg) || directRover;
                     renderRover(); showStatus();
@@ -1963,7 +1962,7 @@ function start() {
 // In a browser: run. Under Node (tests/live.test.js): export the pure functions.
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
-        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, cleanKitchen: cleanKitchen, gasTile: gasTile, pickKitchen: pickKitchen, kitchenModel: kitchenModel, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
+        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, cleanBathroom: cleanBathroom, gasTile: gasTile, pickBathroom: pickBathroom, bathroomModel: bathroomModel, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,

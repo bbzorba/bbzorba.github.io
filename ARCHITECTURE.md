@@ -182,8 +182,8 @@ the sensor's station pressure (about 60 hPa below sea level at Munich),
 and its range is set for that.
 
 The Hub tab also draws the home network as an SVG "mesh topology" (house
-with Bedroom, Living room, Study room, Kitchen and Workshop; hub, plant
-node, kitchen gas node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
+with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
+node, bathroom light node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
 broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
@@ -194,35 +194,30 @@ The BLE plant node carries an MQ-2 gas sensor. The hub forwards it in
 `living_room`: `gas_mv` (output millivolts, -1 = N/A), `gas_alarm` (bool),
 `gas_warmup` (bool). All three are optional (older firmware): the "Gas
 (MQ-2)" tile then shows N/A. `gasTile()` gives mV plus Warming up / OK /
-ALARM; an alarm also marks the Living room card like the kitchen one. The
+ALARM; an alarm also marks the Living room card. The
 topology shows MQ-2 on the plant node. No history chart.
 
-### Kitchen tab (RX140 + ESP-01S gas node)
+### Bathroom tab (RX140 + ESP-01S light node)
 
-**On hold:** the MQ-2 moved to the plant node, the RX140 kitchen node has no
-sensor fitted for now; the tab stays and shows "On hold - no sensor fitted"
-while there is no data. The description below is for when it is fitted.
+The bathroom node (Renesas RX140, ESP-01S Wi-Fi module, TSL2591 light sensor;
+the MQ-2 gas sensor moved to the living-room plant node) publishes by itself
+over MQTT/TLS, no hub involved; the page subscribes to two topics:
 
-The kitchen node (Renesas RX140, ESP-01S Wi-Fi module, MQ-2 gas sensor)
-publishes by itself over MQTT/TLS, no hub involved; the page subscribes
-to two topics:
+- `<prefix>/bathroom/status`: retained `online` / `offline` (last will).
+- `<prefix>/bathroom/state`: retained JSON every 60 s:
+  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"lux" (-1 = no reading),
+  "gas_mv" (-1 = no gas sensor fitted),"gas_alarm":0|1,"warmup":0|1,"ack":0|1,"sw1":count}`.
 
-- `<prefix>/kitchen/status`: retained `online` / `offline` (last will).
-- `<prefix>/kitchen/state`: retained JSON every 60 s and on alarm change:
-  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"gas_mv" (-1 = sensor
-  error),"gas_alarm":0|1,"warmup":0|1,"ack":0|1,"sw1":count}`.
-
-`cleanKitchen()` validates every field (types, ranges, flags only 0/1, unknown
-fields dropped, payload size capped like the others). `pickKitchen()` decides
-online/offline the same way as the Wi-Fi plant node: offline on the last
-will or when the state is older than 180 s (its `ts` on the hub-synchronised
-clock, else the receive time). `kitchenModel()` builds the tiles: gas sensor
-(`1.23 V (relative)`, "warming up", "sensor error"), gas alarm (with
-"acknowledged"), Wi-Fi signal, firmware, uptime, button presses. A stale
-alarm is never shown while the node is offline. The card says it is an MQ
-sensor with a relative reading, not a certified gas/CO alarm. The node also
-appears in the Kitchen of the topology with a direct MQTT link to the
-broker. No history chart: the node's values are not stored client-side.
+`cleanBathroom()` validates every field (types, ranges, `lux` 0..100000,
+flags only 0/1, unknown fields dropped, payload size capped like the others).
+`pickBathroom()` decides online/offline the same way as the Wi-Fi plant node:
+offline on the last will or when the state is older than 180 s (its `ts` on
+the hub-synchronised clock, else the receive time). `bathroomModel()` builds
+the tiles: Light (lux with 1 decimal, rated like the living-room tile, N/A
+when `lux` is -1), Wi-Fi signal, firmware, uptime, button presses; the gas
+tiles and the ALARM badge appear only when `gas_mv >= 0`. The node appears in
+the Bathroom of the topology with a direct MQTT link to the broker. No history
+chart; the old `kitchen` topics are no longer read.
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
