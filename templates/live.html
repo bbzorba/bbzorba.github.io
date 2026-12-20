@@ -37,8 +37,8 @@
     </div>
 
     <div id="panel-living" role="tabpanel" aria-labelledby="tab-living" hidden>
-        <section class="live-card">
-            <h3>🛋️ Living room <span id="badge-living" class="live-badge off">Offline</span> <span id="living-src" class="muted live-src"></span></h3>
+        <section class="live-card" id="living-card">
+            <h3>🛋️ Living room <span id="badge-living" class="live-badge off">Offline</span> <span id="living-alarm" class="live-alarm" role="alert" hidden></span> <span id="living-src" class="muted live-src"></span></h3>
             <div class="live-grid live-grid-4" id="living"></div>
         </section>
         <div class="charts-head">
@@ -55,7 +55,7 @@
                 <span id="kitchen-age" class="muted live-src"></span></h3>
             <div class="live-grid live-grid-4" id="kitchen"></div>
             <p class="muted" id="kitchen-last"></p>
-            <p class="muted kitchen-note">Renesas RX140 with an ESP-01S Wi-Fi module and an MQ-2 gas sensor, reporting straight to the broker every 60 seconds (and at once when the alarm changes). MQ-2 smoke/LPG/flammable-gas sensor, relative reading, not a certified gas/CO alarm.</p>
+            <p class="muted kitchen-note">Renesas RX140 with an ESP-01S Wi-Fi module (currently on hold, no sensor fitted; the MQ-2 now sits on the plant node in the living room). When fitted it reports straight to the broker every 60 seconds (and at once when the alarm changes). MQ-2 smoke/LPG/flammable-gas sensor, relative reading, not a certified gas/CO alarm.</p>
         </section>
     </div>
 

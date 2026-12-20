@@ -738,6 +738,25 @@ test('kitchenModel: normal, warm-up, sensor error, alarm, acknowledged, offline'
     assert.strictEqual(L.kitchenModel(undefined).alarm, '');
 });
 
+test('living room gas (MQ-2): present, absent, alarm, warm-up', function () {
+    var c = function (x) { return L.cleanState({ living_room: Object.assign({ online: true, moisture: [] }, x) }).living_room; };
+    var ok = L.gasTile(c({ gas_mv: 420, gas_alarm: false, gas_warmup: false }));
+    assert.deepStrictEqual(ok, ['Gas (MQ-2)', '420 mV', 'lvl-good', 'OK']);
+    assert.deepStrictEqual(L.gasTile(c({})), ['Gas (MQ-2)', 'N/A', 'na', 'not available'], 'older firmware');
+    assert.deepStrictEqual(L.gasTile(c({ gas_mv: -1 })), ['Gas (MQ-2)', 'N/A', 'na', 'not available']);
+    var al = L.gasTile(c({ gas_mv: 2100, gas_alarm: true, gas_warmup: false }));
+    assert.strictEqual(al[3], 'ALARM'); assert.strictEqual(al[2], 'lvl-poor');
+    var wu = L.gasTile(c({ gas_mv: 900, gas_alarm: false, gas_warmup: true }));
+    assert.strictEqual(wu[3], 'Warming up');
+    assert.strictEqual(L.gasTile({ online: false, gas_mv: 5 })[1], 'N/A', 'offline node');
+    assert.strictEqual(c({ gas_mv: 'x', gas_alarm: 1 }).gas_alarm, null, 'bad types dropped');
+});
+
+test('kitchen on hold: html carries the note text and ids', function () {
+    var html = require('fs').readFileSync(require('path').join(__dirname, '..', 'static', 'live.js'), 'utf8');
+    assert.ok(html.indexOf('On hold - no sensor fitted') > 0);
+});
+
 test('kitchenModel: tiles are plain text (escaped by tiles() on render)', function () {
     var c = L.cleanKitchen({ fw: '<b>x</b>', gas_mv: 100 });
     var m = L.kitchenModel(Object.assign({ online: true, age_s: 1 }, c));

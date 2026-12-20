@@ -188,7 +188,20 @@ broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
 
+### Living room gas sensor (MQ-2 on the plant node)
+
+The BLE plant node carries an MQ-2 gas sensor. The hub forwards it in
+`living_room`: `gas_mv` (output millivolts, -1 = N/A), `gas_alarm` (bool),
+`gas_warmup` (bool). All three are optional (older firmware): the "Gas
+(MQ-2)" tile then shows N/A. `gasTile()` gives mV plus Warming up / OK /
+ALARM; an alarm also marks the Living room card like the kitchen one. The
+topology shows MQ-2 on the plant node. No history chart.
+
 ### Kitchen tab (RX140 + ESP-01S gas node)
+
+**On hold:** the MQ-2 moved to the plant node, the RX140 kitchen node has no
+sensor fitted for now; the tab stays and shows "On hold - no sensor fitted"
+while there is no data. The description below is for when it is fitted.
 
 The kitchen node (Renesas RX140, ESP-01S Wi-Fi module, MQ-2 gas sensor)
 publishes by itself over MQTT/TLS, no hub involved; the page subscribes

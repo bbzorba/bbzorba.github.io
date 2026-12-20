@@ -176,8 +176,13 @@ function cleanState(m) {
         if (typeof lr.online !== 'boolean') warn('living_room.online', lr.online);
         out.living_room = {
             online: lr.online === true, lux: ranged(lr.lux, 0, 100000), age_s: ranged(lr.age_s, 0, 1e7),
-            rssi: ranged(lr.rssi, -127, -1)   // dBm; 0 / missing = unknown
+            rssi: ranged(lr.rssi, -127, -1),   // dBm; 0 / missing = unknown
+            // MQ-2 (newer node/hub firmware only): output mV (-1 / missing = N/A), alarm and warm-up flags
+            gas_mv: ranged(lr.gas_mv, 0, 10000),
+            gas_alarm: typeof lr.gas_alarm === 'boolean' ? lr.gas_alarm : null,
+            gas_warmup: typeof lr.gas_warmup === 'boolean' ? lr.gas_warmup : null
         };
+        if (lr.gas_mv !== undefined && lr.gas_mv !== null && lr.gas_mv !== -1 && out.living_room.gas_mv === null) warn('living_room.gas_mv', lr.gas_mv);
         // soil moisture percent per sensor (S1..S6); 0..100, anything else (-1, 255) = no reading
         out.living_room.moisture = Array.isArray(lr.moisture)
             ? lr.moisture.slice(0, NP).map(function (x, k) {
@@ -349,6 +354,17 @@ function kitchenModel(sel) {
         ['Uptime', on && sel.uptime_s !== null ? duration(sel.uptime_s) : 'N/A'],
         ['Button presses', on && sel.sw1 !== null ? String(sel.sw1) : 'N/A']];
     return { alarm: alarm, tiles: t };
+}
+
+// Living room "Gas (MQ-2)" tile from a cleaned living_room object (gas fields may be missing: N/A)
+function gasTile(lr) {
+    var on = !!(lr && lr.online);
+    if (!on || !lr || (lr.gas_mv === null || lr.gas_mv === undefined) && lr.gas_alarm !== true && lr.gas_warmup !== true)
+        return ['Gas (MQ-2)', 'N/A', 'na', 'not available'];
+    var v = lr.gas_mv === null || lr.gas_mv === undefined ? 'N/A' : fixed(lr.gas_mv, 0) + ' mV';
+    if (lr.gas_alarm === true) return ['Gas (MQ-2)', v, 'lvl-poor', 'ALARM'];
+    if (lr.gas_warmup === true) return ['Gas (MQ-2)', v, 'lvl-fair', 'Warming up'];
+    return ['Gas (MQ-2)', v, v === 'N/A' ? 'na' : 'lvl-good', v === 'N/A' ? 'not available' : 'OK'];
 }
 
 // Room values (NV of them) from a state object; null where not available.
@@ -622,7 +638,11 @@ function applyLiving(force) {
     var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
     rows.push(['Light', lx === null ? 'N/A' : fmtVal(4, lx), lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']);
     document.getElementById('living').innerHTML = tiles(rows.concat(plantTiles(lr && lr.online ? lr.moisture : null),
-                                                             [signalTile(lr ? lr.rssi : null, wifi)]));
+                                                             [gasTile(lr), signalTile(lr ? lr.rssi : null, wifi)]));
+    var galarm = !!(lr && lr.online && lr.gas_alarm === true);
+    var gal = document.getElementById('living-alarm'), lcard = document.getElementById('living-card');
+    if (gal) { gal.textContent = galarm ? 'GAS ALARM' : ''; gal.hidden = !galarm; }
+    if (lcard) lcard.classList.toggle('alarm', galarm);
     var src = document.getElementById('living-src');
     if (src) src.textContent = wifi ? 'via Wi-Fi (direct)' : sel.src === 'hub' ? 'via hub (BLE)' : '';
     fresh.living = !!(lr && lr.online);
@@ -647,7 +667,8 @@ function applyKitchen(force) {
     var why = document.getElementById('kitchen-last');
     if (why) {
         var l = sel.last;
-        why.textContent = !sel.online && l && l.gas_alarm === 1 ? 'Last report before going offline: gas alarm was active.' : '';
+        why.textContent = !sel.online && l && l.gas_alarm === 1 ? 'Last report before going offline: gas alarm was active.'
+            : !sel.online ? 'On hold - no sensor fitted' : '';
     }
     setBadge('badge-kitchen', sel.online);
     renderMesh();
@@ -1054,7 +1075,7 @@ function roomName(id) {
 // The nodes as the Hub tab draws them (constant text only; values come from meshModel)
 var MESH_NODES = [
     { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'bedroom', icon: '📶' },
-    { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil sensors', room: 'living', icon: '🌿' },
+    { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil + MQ-2 gas sensors', room: 'living', icon: '🌿' },
     { id: 'kitchen', name: 'Gas node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · MQ gas sensor', room: 'kitchen', icon: '🍳' },
     { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · Linux on the A53s', room: 'workshop', icon: '🚁' },
     { id: 'm7', name: 'Flight controller', chip: 'M7', hw: 'Cortex-M7 of the i.MX 8M Plus · ArduPilot', room: 'workshop', icon: '🛩️' },
@@ -1894,7 +1915,7 @@ function start() {
 // In a browser: run. Under Node (tests/live.test.js): export the pure functions.
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
-        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, cleanKitchen: cleanKitchen, pickKitchen: pickKitchen, kitchenModel: kitchenModel, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
+        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, cleanKitchen: cleanKitchen, gasTile: gasTile, pickKitchen: pickKitchen, kitchenModel: kitchenModel, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
