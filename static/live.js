@@ -108,6 +108,7 @@ var BUCKET = 60;          // one stored point per minute
 var GAP = 7 * 60;
 var OFFLINE_S = 90;        // hub publishes every 60 s: offline/stale after 90 s without a message
 var STORE_KEY = 'livelab.history.v2';     // rows [ts, NV values]
+var CACHE_KEY = 'livelab.last.v1';        // last hub state message + arrival time (instant first paint)
 var STORE_KEY_V1 = 'livelab.history.v1';  // old rows [ts, temp, hum, pres, co2, lux, soil]: soil = plant 1
 
 function blank() { var a = []; for (var i = 0; i < NV; i++) a.push(null); return a; }
@@ -118,6 +119,7 @@ function blank() { var a = []; for (var i = 0; i < NV; i++) a.push(null); return
 var skew = 0;
 function nowS() { return Date.now() / 1000 + skew; }
 
+var cachedView = null, brokerErr = false;   // cachedView = state shown from localStorage until live data arrives
 var hubOnline = null, lastMsg = 0, latest = blank(), living = { online: false, age_s: null }, fresh = { env: false, living: false, rover: false };
 
 function esc(s) {
@@ -461,6 +463,19 @@ function loadStore() {
     prune();
     // keep the v1 copy until the v2 one is saved
     if (migrate && saveStore()) try { localStorage.removeItem(STORE_KEY_V1); } catch (err) { }
+}
+
+// Last state message, kept so a page refresh shows data at once ("cached")
+// instead of waiting for the broker. Re-validated by cleanState on load.
+function saveLast(msg) {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), s: msg })); } catch (err) { }
+}
+function loadLast() {
+    try {
+        var o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+        var t = o && num(o.t), st = t !== null && o.t > 1.6e12 ? cleanState(o.s) : null;
+        return st ? { t: o.t, s: st } : null;
+    } catch (err) { return null; }
 }
 
 function saveStore() {
@@ -1794,6 +1809,17 @@ function setBadge(id, on) {
 function showStatus() {
     var dot = document.getElementById('dot'), st = document.getElementById('status');
     var age = lastMsg ? Math.max(0, Math.round((Date.now() - lastMsg) / 1000)) : null;
+    if (cachedView) {   // last known state from localStorage, until the broker delivers
+        ['bedroom', 'living', 'hub'].forEach(function (k) {
+            var p = document.getElementById('panel-' + k);
+            if (p) p.classList.add('stale');
+        });
+        ['badge-env', 'badge-living', 'badge-hub', 'badge-rover'].forEach(function (id) { setBadge(id, false); });
+        dot.className = 'live-dot off';
+        st.textContent = 'Cached data, updated ' + agoText(Math.max(0, Math.round((Date.now() - cachedView.t) / 1000))) +
+            (brokerErr ? '. Cannot reach the broker, retrying…' : ', connecting…');
+        return;
+    }
     var live = hubOnline !== false && age !== null && age < OFFLINE_S;
     // the hub's own panels show its last readings greyed out once they are stale;
     // the Drone/Rover tab goes N/A by itself (it can also be live on its own topic)
@@ -1824,21 +1850,38 @@ function showStatus() {
 
 /* ---------- start ---------- */
 
+// Redraw the charts at most once per burst: the broker delivers ~12 retained
+// history messages back to back on connect
+var drawTimer = null;
+function drawSoon() {
+    if (drawTimer) return;
+    drawTimer = setTimeout(function () { drawTimer = null; drawCharts(); }, 60);
+}
+
 function start() {
+    // Connect first: the WSS/TLS handshake runs while the page below is built
+    var client;
+    try { client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 30 }); }
+    catch (err) { client = { on: function () { }, subscribe: function () { } }; brokerErr = true; warn('mqtt', err && err.message); }
+
     initTabs();
     initMesh();
     renderRoverCharts();
     loadStore();
-    render({});
+    cachedView = loadLast();
+    render(cachedView ? cachedView.s : {});   // last known readings at once, marked "cached"
     applyKitchen(true);
     buildCharts();
     drawCharts();
+    showStatus();
 
-    var client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 5000 });
     client.on('connect', function () {
-        document.getElementById('status').textContent = 'Connected, waiting for data…';
+        brokerErr = false;
+        document.getElementById('status').textContent = cachedView ? document.getElementById('status').textContent : 'Connected, waiting for data…';
         brokerUp = true; renderMesh();
-        client.subscribe([PREFIX + '/state', PREFIX + '/status', PREFIX + '/history', PREFIX + '/history/+',
+        // the hub's state and status first, so they are not queued behind the history parts
+        client.subscribe([PREFIX + '/state', PREFIX + '/status']);
+        client.subscribe([PREFIX + '/history', PREFIX + '/history/+',
                           PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros',
                           PREFIX + '/living_room/state', PREFIX + '/living_room/status',
                           PREFIX + '/kitchen/state', PREFIX + '/kitchen/status']);
@@ -1885,9 +1928,13 @@ function start() {
                     setHistory(msg);
                     setRoverHistory(msg);
                     renderRoverCharts();
+                    prune(); drawSoon(); showStatus();
+                    return;
                 } else {
                     msg = cleanState(msg);
                     if (!msg) { warn('state', 'not an object'); return; }
+                    cachedView = null;
+                    saveLast(msg);
                     render(msg);
                     var ts = stamp(msg, packet && packet.retain);
                     if (ts !== null) addPoint(ts, latest);
@@ -1904,7 +1951,8 @@ function start() {
     });
     client.on('close', function () { brokerUp = false; renderMesh(); });
     client.on('error', function () {
-        document.getElementById('status').textContent = 'Cannot reach the broker.';
+        brokerErr = true;
+        if (!cachedView) document.getElementById('status').textContent = 'Cannot reach the broker.';
     });
     setInterval(showStatus, 1000);
     setInterval(function () { prune(); drawCharts(); renderRover(); renderRoverCharts(); saveStore(); }, 60000);
@@ -1916,7 +1964,7 @@ function start() {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, GAP: GAP, moist: moist, plantLevel: plantLevel,
         plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, cleanKitchen: cleanKitchen, gasTile: gasTile, pickKitchen: pickKitchen, kitchenModel: kitchenModel, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
-        parseHistory: parseHistory, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
+        parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },

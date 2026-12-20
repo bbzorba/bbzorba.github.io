@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set title = "Live Lab" %}
-{% block csp_script %} https://unpkg.com{% endblock %}
+{% block head_extra %}<link rel="preconnect" href="https://broker.hivemq.com:8884">{% endblock %}
 {% block csp_connect %} wss://broker.hivemq.com:8884{% endblock %}
 {% block csp_worker %} blob:{% endblock %}
 {% block content %}
@@ -291,7 +291,8 @@
 }
 </style>
 
-<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" integrity="sha384-u4uqeACkFcoKl57rBQJHVGDd1pqhW4w8X3WjTu1ZksPdxoLqdt34jpoNkJisE25W" crossorigin="anonymous"></script>
+<!-- mqtt.js 5.10.1 served from this site (was unpkg.com: one less DNS/TLS round trip, no third-party script); same bytes, same SRI hash -->
+<script src="/static/vendor/mqtt-5.10.1.min.js" integrity="sha384-u4uqeACkFcoKl57rBQJHVGDd1pqhW4w8X3WjTu1ZksPdxoLqdt34jpoNkJisE25W"></script>
 <script src="/static/live.js?v={{ build_id }}"></script>
 
 {% endblock %}

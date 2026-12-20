@@ -784,6 +784,18 @@ test('layout: kitchen node sits in the Kitchen room in both layouts', function (
     });
 });
 
+test('cache: last state round-trips through localStorage and is re-validated', function () {
+    var store = {};
+    global.localStorage = { getItem: function (k) { return k in store ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); } };
+    assert.strictEqual(L.loadLast(), null);
+    L.saveLast(L.cleanState({ ts: 1.79e9, env: { temp_c: 21.5, humidity: 50 }, living_room: { online: true, lux: -1, gas_mv: -1, moisture: [-1, 40] } }));
+    var c = L.loadLast();
+    assert.strictEqual(c.s.env.temp_c, 21.5); assert.strictEqual(c.s.living_room.lux, null); assert.strictEqual(c.s.living_room.gas_mv, null);
+    store['livelab.last.v1'] = '{"t":5,"s":{}}'; assert.strictEqual(L.loadLast(), null, 'bad time');
+    store['livelab.last.v1'] = 'garbage'; assert.strictEqual(L.loadLast(), null);
+    delete global.localStorage;
+});
+
 console.log('\n' + (n - failed) + '/' + n + ' passed');
 process.exit(failed ? 1 : 0);
 
