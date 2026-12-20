@@ -475,11 +475,11 @@ test('topology: M7 not responding -> flight controller node greyed (off), i.MX n
     assert.strictEqual(rowsOf(m, 'm7')['Last data'], '0 s old');
 });
 
-test('rooms: Study room is empty, Bathroom holds the bathroom node, drawn in both layouts', function () {
+test('rooms: Study room is empty, Kitchen holds the kitchen node, drawn in both layouts', function () {
     var names = L.ROOMS.map(function (r) { return r.name; });
-    ['Bedroom', 'Living room', 'Study room', 'Bathroom', 'Workshop'].forEach(function (nm) { assert.ok(names.indexOf(nm) >= 0, nm); });
+    ['Bedroom', 'Living room', 'Study room', 'Kitchen', 'Workshop'].forEach(function (nm) { assert.ok(names.indexOf(nm) >= 0, nm); });
     var rooms = {}; L.meshRooms().forEach(function (r) { rooms[r.name] = r.nodes; });
-    assert.deepStrictEqual(rooms['Study room'], []); assert.deepStrictEqual(rooms.Bathroom, ['bath']);
+    assert.deepStrictEqual(rooms['Study room'], []); assert.deepStrictEqual(rooms.Kitchen, ['kitchen']);
     assert.deepStrictEqual(rooms.Bedroom, ['hub']); assert.deepStrictEqual(rooms.Workshop, ['rover', 'm7']);
     assert.strictEqual(L.roomName('study'), 'Study room'); assert.strictEqual(L.roomName(null), 'Internet');
     // every node is in a known room (or outside: the broker)
@@ -666,40 +666,40 @@ test('tall layout: living-broker curve and its label avoid room text', function 
     boxes.forEach(function (b) { assert.ok(m[0] + 75 <= b[0] || m[0] - 75 >= b[2] || m[1] + 9 <= b[1] || m[1] - 9 >= b[3], 'label overlaps room text ' + b); });
 });
 
-/* ---------- bathroom node (<prefix>/bathroom/state + status) ---------- */
+/* ---------- kitchen node (<prefix>/kitchen/state + status) ---------- */
 
-var BATH = { node: 'bathroom', fw: '1.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, gas_mv: 1234, gas_alarm: 0, warmup: 0, ack: 0, sw1: 3 };
+var KITCHEN = { node: 'kitchen', fw: '1.1.0', uptime_s: 3600, ts: 1790000000, rssi: -58, gas_mv: 1234, gas_alarm: 0, warmup: 0, ack: 0, sw1: 3 };
 function bpick(over, nodeOver) {
-    var node = nodeOver === null ? null : Object.assign(L.cleanBath(Object.assign({}, BATH, nodeOver)), { rx: 1790000000000 });
+    var node = nodeOver === null ? null : Object.assign(L.cleanKitchen(Object.assign({}, KITCHEN, nodeOver)), { rx: 1790000000000 });
     var o = { node: node, status: 'online', nowS: 1790000030, nowMs: 1790000030000 };
     for (var k in over) o[k] = over[k];
-    return L.pickBath(o);
+    return L.pickKitchen(o);
 }
 function tileOf(model, name) { return model.tiles.filter(function (t) { return t[0] === name; })[0]; }
 
-test('cleanBath: good payload, unknown fields dropped, 0 rssi = unknown, -1 gas = error', function () {
-    var c = L.cleanBath(Object.assign({ evil: '<script>' }, BATH));
-    assert.deepStrictEqual(c, { fw: '1.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, gas_mv: 1234, gas_err: false,
+test('cleanKitchen: good payload, unknown fields dropped, 0 rssi = unknown, -1 gas = error', function () {
+    var c = L.cleanKitchen(Object.assign({ evil: '<script>' }, KITCHEN));
+    assert.deepStrictEqual(c, { fw: '1.1.0', uptime_s: 3600, ts: 1790000000, rssi: -58, gas_mv: 1234, gas_err: false,
                                 gas_alarm: 0, warmup: 0, ack: 0, sw1: 3 });
-    var d = L.cleanBath({ fw: '1.0.0', rssi: 0, gas_mv: -1, gas_alarm: 1, ack: 1 });
+    var d = L.cleanKitchen({ fw: '1.0.0', rssi: 0, gas_mv: -1, gas_alarm: 1, ack: 1 });
     assert.strictEqual(d.rssi, null); assert.strictEqual(d.gas_err, true); assert.strictEqual(d.gas_mv, null);
     assert.strictEqual(d.ts, null); assert.strictEqual(d.warmup, null);
-    assert.strictEqual(L.cleanBath('x'), null); assert.strictEqual(L.cleanBath([1]), null); assert.strictEqual(L.cleanBath(null), null);
+    assert.strictEqual(L.cleanKitchen('x'), null); assert.strictEqual(L.cleanKitchen([1]), null); assert.strictEqual(L.cleanKitchen(null), null);
 });
 
-test('cleanBath: wrong types and out-of-range values rejected, strings cut', function () {
+test('cleanKitchen: wrong types and out-of-range values rejected, strings cut', function () {
     var c = quiet(function () {
-        return L.cleanBath({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12, gas_mv: 99999,
+        return L.cleanKitchen({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12, gas_mv: 99999,
                              gas_alarm: 2, warmup: '1', ack: true, sw1: -5 });
     });
     assert.strictEqual(c.fw.length, 16); assert.ok(c.fw.indexOf('\n') < 0);
     ['uptime_s', 'ts', 'rssi', 'gas_mv', 'gas_alarm', 'warmup', 'ack', 'sw1'].forEach(function (k) { assert.strictEqual(c[k], null, k); });
     assert.strictEqual(c.gas_err, false);
-    assert.strictEqual(quiet(function () { return L.cleanBath({ gas_mv: '1200' }).gas_mv; }), null, 'string is not a number');
-    assert.strictEqual(quiet(function () { return L.cleanBath({ gas_mv: -2 }).gas_err; }), false, 'only -1 is "sensor error"');
+    assert.strictEqual(quiet(function () { return L.cleanKitchen({ gas_mv: '1200' }).gas_mv; }), null, 'string is not a number');
+    assert.strictEqual(quiet(function () { return L.cleanKitchen({ gas_mv: -2 }).gas_err; }), false, 'only -1 is "sensor error"');
 });
 
-test('pickBath: freshness by ts (hub clock) or receive time, last will', function () {
+test('pickKitchen: freshness by ts (hub clock) or receive time, last will', function () {
     var s = bpick({});
     assert.strictEqual(s.online, true); assert.strictEqual(s.age_s, 30); assert.strictEqual(s.gas_mv, 1234); assert.strictEqual(s.rx, undefined);
     assert.strictEqual(bpick({ status: null }).online, true, 'no status message yet is fine');
@@ -717,51 +717,51 @@ test('pickBath: freshness by ts (hub clock) or receive time, last will', functio
     assert.strictEqual(bpick({ nowS: 1789999990 }).age_s, 0);
 });
 
-test('bathModel: normal, warm-up, sensor error, alarm, acknowledged, offline', function () {
-    var m = L.bathModel(bpick({}));
+test('kitchenModel: normal, warm-up, sensor error, alarm, acknowledged, offline', function () {
+    var m = L.kitchenModel(bpick({}));
     assert.deepStrictEqual(tileOf(m, 'Gas sensor'), ['Gas sensor', '1.23 V (relative)', 'lvl-good', 'Normal']);
     assert.deepStrictEqual(tileOf(m, 'Gas alarm').slice(1, 3), ['Clear', 'lvl-good']); assert.strictEqual(m.alarm, '');
     assert.deepStrictEqual(tileOf(m, 'Wi-Fi signal').slice(1), ['-58 dBm', 'lvl-good', 'Good']);
-    assert.strictEqual(tileOf(m, 'Firmware')[1], '1.0.0'); assert.strictEqual(tileOf(m, 'Uptime')[1], '1 h 0 min');
+    assert.strictEqual(tileOf(m, 'Firmware')[1], '1.1.0'); assert.strictEqual(tileOf(m, 'Uptime')[1], '1 h 0 min');
     assert.strictEqual(tileOf(m, 'Button presses')[1], '3');
-    assert.strictEqual(tileOf(L.bathModel(bpick({}, { warmup: 1 })), 'Gas sensor')[1], 'warming up');
-    var e = L.bathModel(bpick({}, { gas_mv: -1 }));
+    assert.strictEqual(tileOf(L.kitchenModel(bpick({}, { warmup: 1 })), 'Gas sensor')[1], 'warming up');
+    var e = L.kitchenModel(bpick({}, { gas_mv: -1 }));
     assert.strictEqual(tileOf(e, 'Gas sensor')[1], 'sensor error'); assert.strictEqual(tileOf(e, 'Gas sensor')[2], 'lvl-poor');
-    var a = L.bathModel(bpick({}, { gas_alarm: 1 }));
+    var a = L.kitchenModel(bpick({}, { gas_alarm: 1 }));
     assert.strictEqual(a.alarm, 'ALARM'); assert.strictEqual(tileOf(a, 'Gas alarm')[1], 'ALARM'); assert.strictEqual(tileOf(a, 'Gas alarm')[2], 'lvl-poor');
     assert.strictEqual(tileOf(a, 'Gas alarm')[3], 'not acknowledged');
-    var k = L.bathModel(bpick({}, { gas_alarm: 1, ack: 1 }));
+    var k = L.kitchenModel(bpick({}, { gas_alarm: 1, ack: 1 }));
     assert.strictEqual(k.alarm, 'ALARM · acknowledged'); assert.strictEqual(tileOf(k, 'Gas alarm')[3], 'acknowledged');
-    var off = L.bathModel(bpick({ status: 'offline' }, { gas_alarm: 1 }));
+    var off = L.kitchenModel(bpick({ status: 'offline' }, { gas_alarm: 1 }));
     assert.strictEqual(off.alarm, '', 'no stale alarm badge while offline');
     off.tiles.forEach(function (t) { assert.strictEqual(t[1], 'N/A', t[0]); });
-    assert.strictEqual(L.bathModel(undefined).alarm, '');
+    assert.strictEqual(L.kitchenModel(undefined).alarm, '');
 });
 
-test('bathModel: tiles are plain text (escaped by tiles() on render)', function () {
-    var c = L.cleanBath({ fw: '<b>x</b>', gas_mv: 100 });
-    var m = L.bathModel(Object.assign({ online: true, age_s: 1 }, c));
+test('kitchenModel: tiles are plain text (escaped by tiles() on render)', function () {
+    var c = L.cleanKitchen({ fw: '<b>x</b>', gas_mv: 100 });
+    var m = L.kitchenModel(Object.assign({ online: true, age_s: 1 }, c));
     assert.strictEqual(tileOf(m, 'Firmware')[1], '<b>x</b>');   // only cleaned of control chars; esc() happens in tiles()
     assert.strictEqual(L.esc(tileOf(m, 'Firmware')[1]), '&lt;b&gt;x&lt;/b&gt;');
 });
 
-test('meshModel: bathroom node and its direct MQTT link', function () {
-    var on = L.meshModel(meshInput({ bath: bpick({}) }));
-    assert.strictEqual(on.nodes.bath.online, true); assert.strictEqual(on.nodes.bath.status, 'online');
-    assert.deepStrictEqual(on.links['bath-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
-    assert.strictEqual(rowsOf(on, 'bath')['Gas sensor'], '1.23 V (relative)');
+test('meshModel: kitchen node and its direct MQTT link', function () {
+    var on = L.meshModel(meshInput({ kitchen: bpick({}) }));
+    assert.strictEqual(on.nodes.kitchen.online, true); assert.strictEqual(on.nodes.kitchen.status, 'online');
+    assert.deepStrictEqual(on.links['kitchen-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
+    assert.strictEqual(rowsOf(on, 'kitchen')['Gas sensor'], '1.23 V (relative)');
     var off = L.meshModel(meshInput({}));
-    assert.strictEqual(off.nodes.bath.online, false); assert.strictEqual(off.links['bath-broker'].up, false);
-    assert.strictEqual(rowsOf(off, 'bath')['Gas sensor'], 'N/A');
-    assert.strictEqual(L.meshModel(meshInput({ bath: bpick({ status: 'offline' }), hubLive: true })).nodes.bath.online, false);
-    assert.strictEqual(L.meshModel(meshInput({ bath: bpick({}), hubLive: false })).nodes.bath.online, true, 'independent of the hub');
+    assert.strictEqual(off.nodes.kitchen.online, false); assert.strictEqual(off.links['kitchen-broker'].up, false);
+    assert.strictEqual(rowsOf(off, 'kitchen')['Gas sensor'], 'N/A');
+    assert.strictEqual(L.meshModel(meshInput({ kitchen: bpick({ status: 'offline' }), hubLive: true })).nodes.kitchen.online, false);
+    assert.strictEqual(L.meshModel(meshInput({ kitchen: bpick({}), hubLive: false })).nodes.kitchen.online, true, 'independent of the hub');
 });
 
-test('layout: bathroom node sits in the Bathroom room in both layouts', function () {
+test('layout: kitchen node sits in the Kitchen room in both layouts', function () {
     ['wide', 'tall'].forEach(function (k) {
-        var Lay = L.meshLayout(k), r = Lay.rooms.bathroom, p = Lay.nodes.bath;
+        var Lay = L.meshLayout(k), r = Lay.rooms.kitchen, p = Lay.nodes.kitchen;
         assert.ok(p[0] > r[0] + 20 && p[0] < r[0] + r[2] - 20 && p[1] > r[1] && p[1] < r[1] + r[3], k);
-        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'bath-broker' && l.a === 'bath' && l.b === 'broker'; }));
+        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'kitchen-broker' && l.a === 'kitchen' && l.b === 'broker'; }));
     });
 });
 

@@ -18,7 +18,7 @@
 <div class="live-tabs" role="tablist" aria-label="Live Lab views">
     <button type="button" role="tab" id="tab-bedroom" aria-controls="panel-bedroom" aria-selected="true">🛏️ Bedroom</button>
     <button type="button" role="tab" id="tab-living" aria-controls="panel-living" aria-selected="false" tabindex="-1">🛋️ Living room</button>
-    <button type="button" role="tab" id="tab-bathroom" aria-controls="panel-bathroom" aria-selected="false" tabindex="-1">🚿 Bathroom</button>
+    <button type="button" role="tab" id="tab-kitchen" aria-controls="panel-kitchen" aria-selected="false" tabindex="-1">🍳 Kitchen</button>
     <button type="button" role="tab" id="tab-rover" aria-controls="panel-rover" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
     <button type="button" role="tab" id="tab-hub" aria-controls="panel-hub" aria-selected="false" tabindex="-1">📶 Hub</button>
 </div>
@@ -48,14 +48,14 @@
         <div class="charts live-plants" id="charts-living"></div>
     </div>
 
-    <div id="panel-bathroom" role="tabpanel" aria-labelledby="tab-bathroom" hidden>
-        <section class="live-card" id="bath-card">
-            <h3>🚿 Bathroom <span id="badge-bath" class="live-badge off">Offline</span>
-                <span id="bath-alarm" class="live-alarm" role="alert" hidden></span>
-                <span id="bath-age" class="muted live-src"></span></h3>
-            <div class="live-grid live-grid-4" id="bath"></div>
-            <p class="muted" id="bath-last"></p>
-            <p class="muted bath-note">Renesas RX140 with an ESP-01S Wi-Fi module and an MQ gas sensor, reporting straight to the broker every 60 seconds (and at once when the alarm changes). MQ sensor, relative reading, not a certified gas/CO alarm.</p>
+    <div id="panel-kitchen" role="tabpanel" aria-labelledby="tab-kitchen" hidden>
+        <section class="live-card" id="kitchen-card">
+            <h3>🍳 Kitchen <span id="badge-kitchen" class="live-badge off">Offline</span>
+                <span id="kitchen-alarm" class="live-alarm" role="alert" hidden></span>
+                <span id="kitchen-age" class="muted live-src"></span></h3>
+            <div class="live-grid live-grid-4" id="kitchen"></div>
+            <p class="muted" id="kitchen-last"></p>
+            <p class="muted kitchen-note">Renesas RX140 with an ESP-01S Wi-Fi module and an MQ-2 gas sensor, reporting straight to the broker every 60 seconds (and at once when the alarm changes). MQ-2 smoke/LPG/flammable-gas sensor, relative reading, not a certified gas/CO alarm.</p>
         </section>
     </div>
 
@@ -231,8 +231,8 @@
 .live-alarm[hidden] { display: none; }
 @keyframes live-alarm { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .live-alarm { animation: none; } }
-#bath-card.alarm { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
-.bath-note { font-size: .78rem; margin-bottom: 0; }
+#kitchen-card.alarm { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
+.kitchen-note { font-size: .78rem; margin-bottom: 0; }
 .live-src { font-size: .8rem; font-weight: 400; margin-left: .4rem; }
 .mesh-link.down { stroke: var(--muted); opacity: .35; }
 .mesh-ll rect { fill: var(--surface); stroke: currentColor; stroke-width: 1.2; }
