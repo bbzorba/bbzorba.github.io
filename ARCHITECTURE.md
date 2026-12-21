@@ -183,7 +183,7 @@ and its range is set for that.
 
 The Hub tab also draws the home network as an SVG "mesh topology" (house
 with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
-node, bathroom light node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
+node, bathroom node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
 broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
@@ -197,11 +197,14 @@ The BLE plant node carries an MQ-2 gas sensor. The hub forwards it in
 ALARM; an alarm also marks the Living room card. The
 topology shows MQ-2 on the plant node. No history chart.
 
-### Bathroom tab (RX140 + ESP-01S light node)
+### Bathroom tab (RX140 + ESP-01S bathroom node)
 
-The bathroom node (Renesas RX140, ESP-01S Wi-Fi module, TSL2591 light sensor;
-the MQ-2 gas sensor moved to the living-room plant node) publishes by itself
-over MQTT/TLS, no hub involved; the page subscribes to two topics:
+The bathroom node (Renesas RX140 + ESP-01S Wi-Fi module) is the bathroom's
+environment/status node: gas (only if a sensor is fitted), optional light,
+Wi-Fi RSSI, uptime and firmware. Its TSL2591 light sensor is optional/temporary
+and planned to move to the nRF54L15 DK extension board. Current firmware:
+`bathroom_node` 1.4.1 (ESP EN on RX140 P21). The node publishes by itself over
+MQTT/TLS, no hub involved; the page subscribes to two topics:
 
 - `<prefix>/bathroom/status`: retained `online` / `offline` (last will).
 - `<prefix>/bathroom/state`: retained JSON every 60 s:

@@ -336,7 +336,7 @@ function pickBathroom(o) {
 }
 
 // The Bathroom card from pickBathroom(): { alarm: text or '', tiles: [[name, value, class, word, note]] }
-// Gas tiles only when a gas sensor is fitted (gas_mv >= 0); the RX140 bathroom node carries a TSL2591 light sensor.
+// Gas tiles only when a gas sensor is fitted (gas_mv >= 0); the light (TSL2591) reading of the bathroom node is optional.
 function bathroomModel(sel) {
     var on = !!(sel && sel.online);
     var gasOn = on && sel.gas_mv !== null;
@@ -1090,7 +1090,7 @@ function roomName(id) {
 var MESH_NODES = [
     { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'bedroom', icon: '📶' },
     { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil + MQ-2 gas sensors', room: 'living', icon: '🌿' },
-    { id: 'bathroom', name: 'Light node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · TSL2591 light sensor', room: 'bathroom', icon: '🛁' },
+    { id: 'bathroom', name: 'Bathroom node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · environment and status', room: 'bathroom', icon: '🛁' },
     { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · Linux on the A53s', room: 'workshop', icon: '🚁' },
     { id: 'm7', name: 'Flight controller', chip: 'M7', hw: 'Cortex-M7 of the i.MX 8M Plus · ArduPilot', room: 'workshop', icon: '🛩️' },
     { id: 'broker', name: 'MQTT broker', chip: 'internet', hw: 'broker.hivemq.com · this page’s uplink', room: null, icon: '☁️' }
