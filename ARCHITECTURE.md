@@ -203,7 +203,7 @@ The bathroom node (Renesas RX140 + ESP-01S Wi-Fi module) is the bathroom's
 environment/status node: gas (only if a sensor is fitted), optional light,
 Wi-Fi RSSI, uptime and firmware. Its TSL2591 light sensor is optional/temporary
 and planned to move to the nRF54L15 DK extension board. Current firmware:
-`bathroom_node` 1.4.1 (ESP EN on RX140 P21). The node publishes by itself over
+`bathroom_node` 1.4.4 (first version live on MQTT). The node publishes by itself over
 MQTT/TLS, no hub involved; the page subscribes to two topics:
 
 - `<prefix>/bathroom/status`: retained `online` / `offline` (last will).
