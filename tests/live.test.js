@@ -767,6 +767,15 @@ test('bathroomModel: tiles are plain text (escaped by tiles() on render)', funct
     assert.strictEqual(L.esc(tileOf(m, 'Firmware')[1]), '&lt;b&gt;x&lt;/b&gt;');
 });
 
+test('bathroom uptime: counts on between reports, card and topology agree', function () {
+    function up(u) { return tileOf(L.bathroomModel(bpick({}, { uptime_s: u })), 'Uptime')[1]; }   // the report is 30 s old
+    assert.strictEqual(up(6), '36 s'); assert.strictEqual(up(40), '1 min'); assert.strictEqual(up(90000), '1 d 1 h');
+    assert.strictEqual(up(-5), 'N/A');
+    assert.strictEqual(tileOf(L.bathroomModel(bpick({ status: 'offline' })), 'Uptime')[1], 'N/A');
+    assert.strictEqual(rowsOf(L.meshModel(meshInput({ bathroom: bpick({}) })), 'bathroom').Uptime, '1 h 0 min');
+    assert.strictEqual(rowsOf(L.meshModel(meshInput({ bathroom: null })), 'bathroom').Uptime, 'N/A');
+});
+
 test('meshModel: bathroom node and its direct MQTT link', function () {
     var on = L.meshModel(meshInput({ bathroom: bpick({}) }));
     assert.strictEqual(on.nodes.bathroom.online, true); assert.strictEqual(on.nodes.bathroom.status, 'online');

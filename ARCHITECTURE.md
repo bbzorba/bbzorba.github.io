@@ -217,7 +217,7 @@ flags only 0/1, unknown fields dropped, payload size capped like the others).
 offline on the last will or when the state is older than 180 s (its `ts` on
 the hub-synchronised clock, else the receive time). `bathroomModel()` builds
 the tiles: Light (lux with 1 decimal, rated like the living-room tile, N/A
-when `lux` is -1), Wi-Fi signal, firmware, uptime, button presses; the gas
+when `lux` is -1), Wi-Fi signal, firmware, uptime (last report + its age, also on the topology card), button presses; the gas
 tiles and the ALARM badge appear only when `gas_mv >= 0`. The node appears in
 the Bathroom of the topology with a direct MQTT link to the broker. No history
 chart; the old `kitchen` topics are no longer read.

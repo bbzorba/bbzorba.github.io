@@ -218,6 +218,7 @@ function cleanState(m) {
 }
 
 function duration(s) {
+    if (s < 60) return Math.floor(s) + ' s';
     if (s < 3600) return Math.floor(s / 60) + ' min';
     if (s < 86400) return Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min';
     return Math.floor(s / 86400) + ' d ' + Math.floor(s % 86400 / 3600) + ' h';
@@ -335,6 +336,11 @@ function pickBathroom(o) {
     return sel;
 }
 
+// Uptime now = the last report plus its age (the node reports every 60 s)
+function bathroomUptime(sel) {
+    return sel && sel.uptime_s !== null ? duration(sel.uptime_s + (num(sel.age_s) || 0)) : 'N/A';
+}
+
 // The Bathroom card from pickBathroom(): { alarm: text or '', tiles: [[name, value, class, word, note]] }
 // Gas tiles only when a gas sensor is fitted (gas_mv >= 0); the light (TSL2591) reading of the bathroom node is optional.
 function bathroomModel(sel) {
@@ -352,7 +358,7 @@ function bathroomModel(sel) {
     }
     t.push(signalTile(on ? sel.rssi : null, true),
         ['Firmware', on && sel.fw ? sel.fw : 'N/A'],
-        ['Uptime', on && sel.uptime_s !== null ? duration(sel.uptime_s) : 'N/A'],
+        ['Uptime', bathroomUptime(on ? sel : null)],
         ['Button presses', on && sel.sw1 !== null ? String(sel.sw1) : 'N/A']);
     return { alarm: alarm, tiles: t };
 }
@@ -1206,7 +1212,7 @@ function meshModel(o) {
         hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
               ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)]],
         living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], [viaWifi ? 'Wi-Fi signal' : 'BLE signal', dBm(livOn ? bleRssi : null)]]),
-        bathroom: [['Light', bm.tiles[0][1]], ['Wi-Fi signal', dBm(bt ? bt.rssi : null)]],
+        bathroom: [['Light', bm.tiles[0][1]], ['Wi-Fi signal', dBm(bt ? bt.rssi : null)], ['Uptime', bathroomUptime(bt)]],
         rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
                 ['GPS', tiles['GPS fix']], ['CPU', tiles['CPU temperature']], ['Wi-Fi signal', tiles['Wi-Fi signal']]],
         m7: [['State', fc.word], ['Last data', fc.data], ['Health', tiles['Sensor health']]],
