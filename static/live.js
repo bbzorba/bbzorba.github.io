@@ -1144,7 +1144,7 @@ function meshLayout(kind) {
                  workshop: [256, 320, 264, 155, 'bl'] },
         nodes: { hub: [128, 228, 'below'], living: [345, 225, 'right'], rover: [320, 368, 'below'],
                  m7: [450, 400, 'below'], broker: [610, 98, 'above'], bathroom: [91, 385, 'below'] },
-        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300], 'bathroom-broker': [560, 330] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55, 'bathroom-broker': 0.2 }
+        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300], 'bathroom-broker': [560, 330] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55, 'bathroom-broker': 0.12 }
     };
 }
 
