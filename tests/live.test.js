@@ -475,11 +475,11 @@ test('topology: M7 not responding -> flight controller node greyed (off), i.MX n
     assert.strictEqual(rowsOf(m, 'm7')['Last data'], '0 s old');
 });
 
-test('rooms: Study room is empty, Bathroom holds the bathroom node, drawn in both layouts', function () {
+test('rooms: Study room holds its node, Bathroom is empty, drawn in both layouts', function () {
     var names = L.ROOMS.map(function (r) { return r.name; });
     ['Bedroom', 'Living room', 'Study room', 'Bathroom', 'Workshop'].forEach(function (nm) { assert.ok(names.indexOf(nm) >= 0, nm); });
     var rooms = {}; L.meshRooms().forEach(function (r) { rooms[r.name] = r.nodes; });
-    assert.deepStrictEqual(rooms['Study room'], []); assert.deepStrictEqual(rooms.Bathroom, ['bathroom']);
+    assert.deepStrictEqual(rooms['Study room'], ['study']); assert.deepStrictEqual(rooms.Bathroom, []);
     assert.deepStrictEqual(rooms.Bedroom, ['hub']); assert.deepStrictEqual(rooms.Workshop, ['rover', 'm7']);
     assert.strictEqual(L.roomName('study'), 'Study room'); assert.strictEqual(L.roomName(null), 'Internet');
     // every node is in a known room (or outside: the broker)
@@ -666,77 +666,64 @@ test('tall layout: living-broker curve and its label avoid room text', function 
     boxes.forEach(function (b) { assert.ok(m[0] + 75 <= b[0] || m[0] - 75 >= b[2] || m[1] + 9 <= b[1] || m[1] - 9 >= b[3], 'label overlaps room text ' + b); });
 });
 
-/* ---------- bathroom node (<prefix>/bathroom/state + status) ---------- */
+/* ---------- study room node (<prefix>/study_room/state + status) ---------- */
 
-var BATHROOM = { node: 'bathroom', fw: '1.1.0', uptime_s: 3600, ts: 1790000000, rssi: -58, lux: 123.4, gas_mv: 1234, gas_alarm: 0, warmup: 0, ack: 0, sw1: 3 };
-function bpick(over, nodeOver) {
-    var node = nodeOver === null ? null : Object.assign(L.cleanBathroom(Object.assign({}, BATHROOM, nodeOver)), { rx: 1790000000000 });
+var STUDY = { node: 'study_room', fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60,
+              env: { ok: true, temp_c: 21.97, humidity: 55.33, pressure_hpa: 959.18, diag: 'ok' } };
+function spick(over, nodeOver) {
+    var node = nodeOver === null ? null : Object.assign(L.cleanStudy(Object.assign({}, STUDY, nodeOver)), { rx: 1790000000000 });
     var o = { node: node, status: 'online', nowS: 1790000030, nowMs: 1790000030000 };
     for (var k in over) o[k] = over[k];
-    return L.pickBathroom(o);
+    return L.pickStudy(o);
 }
-function tileOf(model, name) { return model.tiles.filter(function (t) { return t[0] === name; })[0]; }
+function tileOf(tiles, name) { return tiles.filter(function (t) { return t[0] === name; })[0]; }
 
-test('cleanBathroom: good payload, unknown fields dropped, 0 rssi = unknown, -1 = no reading', function () {
-    var c = L.cleanBathroom(Object.assign({ evil: '<script>' }, BATHROOM));
-    assert.deepStrictEqual(c, { fw: '1.1.0', uptime_s: 3600, ts: 1790000000, rssi: -58, lux: 123.4, gas_mv: 1234,
-                                gas_alarm: 0, warmup: 0, ack: 0, sw1: 3 });
-    var d = L.cleanBathroom({ fw: '1.0.0', rssi: 0, lux: -1, gas_mv: -1, gas_alarm: 1, ack: 1 });
-    assert.strictEqual(d.rssi, null); assert.strictEqual(d.lux, null); assert.strictEqual(d.gas_mv, null);
-    assert.strictEqual(d.ts, null); assert.strictEqual(d.warmup, null);
-    assert.strictEqual(L.cleanBathroom('x'), null); assert.strictEqual(L.cleanBathroom([1]), null); assert.strictEqual(L.cleanBathroom(null), null);
+test('cleanStudy: good payload, unknown fields dropped, 0 rssi = unknown, failed sensor = no values', function () {
+    assert.deepStrictEqual(L.cleanStudy(Object.assign({ evil: '<script>' }, STUDY)),
+        { fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, env: [21.97, 55.33, 959.18] });
+    var d = L.cleanStudy({ fw: '2.0.0', rssi: 0, env: { ok: false, diag: 'no_ack' } });
+    assert.deepStrictEqual(d, { fw: '2.0.0', uptime_s: null, ts: null, rssi: null, env: [null, null, null] });
+    assert.deepStrictEqual(L.cleanStudy({ env: { ok: false, temp_c: 20 } }).env, [null, null, null], 'values of a failed reading are ignored');
+    assert.deepStrictEqual(L.cleanStudy({ env: { temp_c: 20 } }).env, [null, null, null], 'ok is required');
+    ['x', [1], null].forEach(function (x) { assert.strictEqual(L.cleanStudy(x), null); });
 });
 
-test('cleanBathroom: wrong types and out-of-range values rejected, strings cut', function () {
+test('cleanStudy: wrong types and out-of-range values rejected, strings cut', function () {
     var c = quiet(function () {
-        return L.cleanBathroom({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12, gas_mv: 99999, lux: 1e9,
-                             gas_alarm: 2, warmup: '1', ack: true, sw1: -5 });
+        return L.cleanStudy({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12,
+                              env: { ok: true, temp_c: '21', humidity: 100.1, pressure_hpa: 1e9 } });
     });
     assert.strictEqual(c.fw.length, 16); assert.ok(c.fw.indexOf('\n') < 0);
-    ['uptime_s', 'ts', 'rssi', 'gas_mv', 'lux', 'gas_alarm', 'warmup', 'ack', 'sw1'].forEach(function (k) { assert.strictEqual(c[k], null, k); });
-    assert.strictEqual(quiet(function () { return L.cleanBathroom({ lux: '12' }).lux; }), null, 'string is not a number');
-    assert.strictEqual(quiet(function () { return L.cleanBathroom({ lux: NaN }).lux; }), null);
-    assert.strictEqual(quiet(function () { return L.cleanBathroom({ lux: -2 }).lux; }), null, 'negative');
-    assert.strictEqual(L.cleanBathroom({ lux: 0 }).lux, 0); assert.strictEqual(L.cleanBathroom({ lux: 100000 }).lux, 100000);
+    assert.deepStrictEqual([c.uptime_s, c.ts, c.rssi, c.env], [null, null, null, [null, null, null]]);
+    assert.deepStrictEqual(L.cleanStudy({ env: 'x' }).env, [null, null, null]);
+    assert.deepStrictEqual(L.cleanStudy({ env: { ok: true, temp_c: 0, humidity: 0, pressure_hpa: 300 } }).env, [0, 0, 300], 'zero is a reading');
 });
 
-test('pickBathroom: freshness by ts (hub clock) or receive time, last will', function () {
-    var s = bpick({});
-    assert.strictEqual(s.online, true); assert.strictEqual(s.age_s, 30); assert.strictEqual(s.gas_mv, 1234); assert.strictEqual(s.rx, undefined);
-    assert.strictEqual(bpick({ status: null }).online, true, 'no status message yet is fine');
-    assert.strictEqual(bpick({ nowS: 1790000000 + L.NODE_STALE_S - 1 }).online, true);
-    assert.strictEqual(bpick({ nowS: 1790000000 + L.NODE_STALE_S + 1 }).online, false, 'no state for > 180 s');
-    assert.strictEqual(bpick({ status: 'offline' }).online, false, 'last will');
-    assert.strictEqual(bpick({ status: 'offline' }).last.gas_mv, 1234, 'last report kept');
-    var none = bpick({}, null); assert.deepStrictEqual([none.online, none.age_s, none.last], [false, null, null]);
-    // no ts: receive time counts
-    assert.strictEqual(bpick({}, { ts: undefined }).online, true);
-    assert.strictEqual(bpick({ nowMs: 1790000000000 + (L.NODE_STALE_S + 1) * 1000 }, { ts: undefined }).online, false);
-    // hub clock 1 h ahead of the browser: the caller passes nowS on the hub clock, so ts stays fresh
-    assert.strictEqual(bpick({ nowS: 1790000010 }).online, true);
-    // a ts in the future (node clock ahead) is not negative age
-    assert.strictEqual(bpick({ nowS: 1789999990 }).age_s, 0);
+test('pickStudy: freshness by ts (hub clock) or receive time, last will', function () {
+    var s = spick({});
+    assert.strictEqual(s.online, true); assert.strictEqual(s.age_s, 30); assert.strictEqual(s.env[1], 55.33); assert.strictEqual(s.rx, undefined);
+    assert.strictEqual(spick({ status: null }).online, true, 'no status message yet is fine');
+    assert.strictEqual(spick({ nowS: 1790000000 + L.NODE_STALE_S - 1 }).online, true);
+    assert.strictEqual(spick({ nowS: 1790000000 + L.NODE_STALE_S + 1 }).online, false, 'no state for > 180 s');
+    assert.strictEqual(spick({ status: 'offline' }).online, false, 'last will');
+    assert.strictEqual(spick({ status: 'offline' }).env, undefined, 'no old values while offline');
+    var none = spick({}, null); assert.deepStrictEqual([none.online, none.age_s], [false, null]);
+    assert.strictEqual(spick({}, { ts: undefined }).online, true, 'no ts: receive time counts');
+    assert.strictEqual(spick({ nowMs: 1790000000000 + (L.NODE_STALE_S + 1) * 1000 }, { ts: undefined }).online, false);
+    assert.strictEqual(spick({ nowS: 1789999990 }).age_s, 0, 'node clock ahead is not a negative age');
 });
 
-test('bathroomModel: light tile, no gas tiles without a gas sensor, optional gas, offline', function () {
-    var nogas = bpick({}, { gas_mv: -1 }), m = L.bathroomModel(nogas);
-    assert.deepStrictEqual(tileOf(m, 'Light'), ['Light', '123.4 lx', 'lvl-fair', 'Dim']);
-    assert.strictEqual(tileOf(m, 'Gas sensor'), undefined); assert.strictEqual(tileOf(m, 'Gas alarm'), undefined); assert.strictEqual(m.alarm, '');
-    assert.deepStrictEqual(tileOf(m, 'Wi-Fi signal').slice(1), ['-58 dBm', 'lvl-good', 'Good']);
-    assert.strictEqual(tileOf(m, 'Firmware')[1], '1.1.0'); assert.strictEqual(tileOf(m, 'Uptime')[1], '1 h 0 min');
-    assert.strictEqual(tileOf(m, 'Button presses')[1], '3');
-    assert.deepStrictEqual(tileOf(L.bathroomModel(bpick({}, { lux: -1, gas_mv: -1 })), 'Light'), ['Light', 'N/A', 'na', 'not available']);
-    assert.strictEqual(tileOf(L.bathroomModel(bpick({}, { lux: 0 })), 'Light')[1], '0.0 lx');
-    // gas shown only if gas_mv >= 0
-    var g = L.bathroomModel(bpick({}));
-    assert.deepStrictEqual(tileOf(g, 'Gas sensor'), ['Gas sensor', '1.23 V (relative)', 'lvl-good', 'Normal']);
-    assert.strictEqual(tileOf(L.bathroomModel(bpick({}, { warmup: 1 })), 'Gas sensor')[1], 'warming up');
-    var a = L.bathroomModel(bpick({}, { gas_alarm: 1, ack: 1 }));
-    assert.strictEqual(a.alarm, 'ALARM · acknowledged'); assert.strictEqual(tileOf(a, 'Gas alarm')[3], 'acknowledged');
-    var off = L.bathroomModel(bpick({ status: 'offline' }, { gas_alarm: 1 }));
-    assert.strictEqual(off.alarm, '', 'no stale alarm badge while offline');
-    off.tiles.forEach(function (t) { assert.strictEqual(t[1], 'N/A', t[0]); });
-    assert.strictEqual(L.bathroomModel(undefined).alarm, '');
+test('studyTiles: climate rated like the bedroom, N/A without a reading and while offline', function () {
+    var t = L.studyTiles(spick({}));
+    [0, 1, 2].forEach(function (i) {
+        var lv = L.level(i, STUDY.env[L.SERIES[i].key]);
+        assert.deepStrictEqual(tileOf(t, L.SERIES[i].name), [L.SERIES[i].name, L.fmtVal(i, STUDY.env[L.SERIES[i].key]), 'lvl-' + lv[0], lv[1]]);
+    });
+    assert.deepStrictEqual(tileOf(t, 'Wi-Fi signal').slice(1), ['-58 dBm', 'lvl-good', 'Good']);
+    assert.strictEqual(tileOf(t, 'Firmware')[1], '2.0.0'); assert.strictEqual(tileOf(t, 'Uptime')[1], '1 h 0 min');
+    var bad = L.studyTiles(spick({}, { env: { ok: false, diag: 'timeout' } }));
+    assert.deepStrictEqual(bad.slice(0, 3).map(function (x) { return x[1]; }), ['N/A', 'N/A', 'N/A']); assert.strictEqual(tileOf(bad, 'Firmware')[1], '2.0.0');
+    [spick({ status: 'offline' }), undefined].forEach(function (s) { L.studyTiles(s).forEach(function (x) { assert.strictEqual(x[1], 'N/A', x[0]); }); });
 });
 
 test('living room gas (MQ-2): present, absent, alarm, warm-up', function () {
@@ -753,46 +740,44 @@ test('living room gas (MQ-2): present, absent, alarm, warm-up', function () {
     assert.strictEqual(c({ gas_mv: 'x', gas_alarm: 1 }).gas_alarm, null, 'bad types dropped');
 });
 
-test('bathroom tab: no "on hold" text left in the page code', function () {
-    var js = require('fs').readFileSync(require('path').join(__dirname, '..', 'static', 'live.js'), 'utf8');
-    assert.ok(js.indexOf('On hold') < 0);
-    assert.ok(js.indexOf("'/bathroom/state'") > 0 && js.indexOf("'/bathroom/status'") > 0);
-    assert.ok(js.indexOf('/kitchen/') < 0);
+test('study room: the page reads its topics and no old ones', function () {
+    var fs = require('fs'), path = require('path');
+    var js = fs.readFileSync(path.join(__dirname, '..', 'static', 'live.js'), 'utf8'), html = fs.readFileSync(path.join(__dirname, '..', 'templates', 'live.html'), 'utf8');
+    assert.ok(js.indexOf("'/study_room/state'") > 0 && js.indexOf("'/study_room/status'") > 0);
+    assert.ok(js.indexOf('/kitchen/') < 0 && js.indexOf('/bathroom/') < 0 && html.toLowerCase().indexOf('bathroom') < 0);
 });
 
-test('bathroomModel: tiles are plain text (escaped by tiles() on render)', function () {
-    var c = L.cleanBathroom({ fw: '<b>x</b>', gas_mv: 100 });
-    var m = L.bathroomModel(Object.assign({ online: true, age_s: 1 }, c));
-    assert.strictEqual(tileOf(m, 'Firmware')[1], '<b>x</b>');   // only cleaned of control chars; esc() happens in tiles()
-    assert.strictEqual(L.esc(tileOf(m, 'Firmware')[1]), '&lt;b&gt;x&lt;/b&gt;');
+test('studyTiles: plain text (escaped by tiles() on render)', function () {
+    var t = L.studyTiles(Object.assign({ online: true, age_s: 1 }, L.cleanStudy({ fw: '<b>x</b>' })));
+    assert.strictEqual(tileOf(t, 'Firmware')[1], '<b>x</b>');   // only cleaned of control chars; esc() happens in tiles()
+    assert.strictEqual(L.esc(tileOf(t, 'Firmware')[1]), '&lt;b&gt;x&lt;/b&gt;');
 });
 
-test('bathroom uptime: counts on between reports, card and topology agree', function () {
-    function up(u) { return tileOf(L.bathroomModel(bpick({}, { uptime_s: u })), 'Uptime')[1]; }   // the report is 30 s old
+test('study room uptime: counts on between reports, card and topology agree', function () {
+    function up(u) { return tileOf(L.studyTiles(spick({}, { uptime_s: u })), 'Uptime')[1]; }   // the report is 30 s old
     assert.strictEqual(up(6), '36 s'); assert.strictEqual(up(40), '1 min'); assert.strictEqual(up(90000), '1 d 1 h');
-    assert.strictEqual(up(-5), 'N/A');
-    assert.strictEqual(tileOf(L.bathroomModel(bpick({ status: 'offline' })), 'Uptime')[1], 'N/A');
-    assert.strictEqual(rowsOf(L.meshModel(meshInput({ bathroom: bpick({}) })), 'bathroom').Uptime, '1 h 0 min');
-    assert.strictEqual(rowsOf(L.meshModel(meshInput({ bathroom: null })), 'bathroom').Uptime, 'N/A');
+    assert.strictEqual(quiet(function () { return up(-5); }), 'N/A');
+    assert.strictEqual(rowsOf(L.meshModel(meshInput({ study: spick({}) })), 'study').Uptime, '1 h 0 min');
+    assert.strictEqual(rowsOf(L.meshModel(meshInput({ study: null })), 'study').Uptime, 'N/A');
 });
 
-test('meshModel: bathroom node and its direct MQTT link', function () {
-    var on = L.meshModel(meshInput({ bathroom: bpick({}) }));
-    assert.strictEqual(on.nodes.bathroom.online, true); assert.strictEqual(on.nodes.bathroom.status, 'online');
-    assert.deepStrictEqual(on.links['bathroom-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
-    assert.strictEqual(rowsOf(on, 'bathroom').Light, '123.4 lx');
+test('meshModel: study room node and its direct MQTT link', function () {
+    var on = L.meshModel(meshInput({ study: spick({}) }));
+    assert.strictEqual(on.nodes.study.online, true); assert.strictEqual(on.nodes.study.status, 'online');
+    assert.deepStrictEqual(on.links['study-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
+    assert.strictEqual(rowsOf(on, 'study').Humidity, L.fmtVal(1, 55.33));
     var off = L.meshModel(meshInput({}));
-    assert.strictEqual(off.nodes.bathroom.online, false); assert.strictEqual(off.links['bathroom-broker'].up, false);
-    assert.strictEqual(rowsOf(off, 'bathroom').Light, 'N/A');
-    assert.strictEqual(L.meshModel(meshInput({ bathroom: bpick({ status: 'offline' }), hubLive: true })).nodes.bathroom.online, false);
-    assert.strictEqual(L.meshModel(meshInput({ bathroom: bpick({}), hubLive: false })).nodes.bathroom.online, true, 'independent of the hub');
+    assert.strictEqual(off.nodes.study.online, false); assert.strictEqual(off.links['study-broker'].up, false);
+    assert.strictEqual(rowsOf(off, 'study').Humidity, 'N/A');
+    assert.strictEqual(L.meshModel(meshInput({ study: spick({ status: 'offline' }), hubLive: true })).nodes.study.online, false);
+    assert.strictEqual(L.meshModel(meshInput({ study: spick({}), hubLive: false })).nodes.study.online, true, 'independent of the hub');
 });
 
-test('layout: bathroom node sits in the Bathroom room in both layouts', function () {
+test('layout: study room node sits in the Study room in both layouts', function () {
     ['wide', 'tall'].forEach(function (k) {
-        var Lay = L.meshLayout(k), r = Lay.rooms.bathroom, p = Lay.nodes.bathroom;
+        var Lay = L.meshLayout(k), r = Lay.rooms.study, p = Lay.nodes.study;
         assert.ok(p[0] > r[0] + 20 && p[0] < r[0] + r[2] - 20 && p[1] > r[1] && p[1] < r[1] + r[3], k);
-        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'bathroom-broker' && l.a === 'bathroom' && l.b === 'broker'; }));
+        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'study-broker' && l.a === 'study' && l.b === 'broker'; }));
     });
 });
 

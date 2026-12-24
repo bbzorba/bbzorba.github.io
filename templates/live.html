@@ -18,7 +18,7 @@
 <div class="live-tabs" role="tablist" aria-label="Live Lab views">
     <button type="button" role="tab" id="tab-bedroom" aria-controls="panel-bedroom" aria-selected="true">🛏️ Bedroom</button>
     <button type="button" role="tab" id="tab-living" aria-controls="panel-living" aria-selected="false" tabindex="-1">🛋️ Living room</button>
-    <button type="button" role="tab" id="tab-bathroom" aria-controls="panel-bathroom" aria-selected="false" tabindex="-1">🛁 Bathroom</button>
+    <button type="button" role="tab" id="tab-study" aria-controls="panel-study" aria-selected="false" tabindex="-1">📚 Study room</button>
     <button type="button" role="tab" id="tab-rover" aria-controls="panel-rover" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
     <button type="button" role="tab" id="tab-hub" aria-controls="panel-hub" aria-selected="false" tabindex="-1">📶 Hub</button>
 </div>
@@ -48,14 +48,12 @@
         <div class="charts live-plants" id="charts-living"></div>
     </div>
 
-    <div id="panel-bathroom" role="tabpanel" aria-labelledby="tab-bathroom" hidden>
-        <section class="live-card" id="bathroom-card">
-            <h3>🛁 Bathroom <span id="badge-bathroom" class="live-badge off">Offline</span>
-                <span id="bathroom-alarm" class="live-alarm" role="alert" hidden></span>
-                <span id="bathroom-age" class="muted live-src"></span></h3>
-            <div class="live-grid live-grid-4" id="bathroom"></div>
-            <p class="muted" id="bathroom-last"></p>
-            <p class="muted bathroom-note">Bathroom node (RX140 + ESP-01S): environment and status of the bathroom, reported straight to the broker every 60 seconds. Light in lux is optional (N/A without a light sensor).</p>
+    <div id="panel-study" role="tabpanel" aria-labelledby="tab-study" hidden>
+        <section class="live-card">
+            <h3>📚 Study room <span id="badge-study" class="live-badge off">Offline</span>
+                <span id="study-age" class="muted live-src"></span></h3>
+            <div class="live-grid live-grid-4" id="study"></div>
+            <p class="muted study-note">Study room node (Renesas RX140 + ESP-01S Wi-Fi, BME680 sensor): it wakes up once a minute, measures, reports straight to the broker and sleeps again to save power.</p>
         </section>
     </div>
 
@@ -231,8 +229,7 @@
 .live-alarm[hidden] { display: none; }
 @keyframes live-alarm { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .live-alarm { animation: none; } }
-#bathroom-card.alarm { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
-.bathroom-note { font-size: .78rem; margin-bottom: 0; }
+.study-note { font-size: .78rem; margin-bottom: 0; }
 .live-src { font-size: .8rem; font-weight: 400; margin-left: .4rem; }
 .mesh-link.down { stroke: var(--muted); opacity: .35; }
 .mesh-ll rect { fill: var(--surface); stroke: currentColor; stroke-width: 1.2; }

@@ -183,7 +183,7 @@ and its range is set for that.
 
 The Hub tab also draws the home network as an SVG "mesh topology" (house
 with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
-node, bathroom node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
+node, study room node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
 broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
@@ -197,30 +197,23 @@ The BLE plant node carries an MQ-2 gas sensor. The hub forwards it in
 ALARM; an alarm also marks the Living room card. The
 topology shows MQ-2 on the plant node. No history chart.
 
-### Bathroom tab (RX140 + ESP-01S bathroom node)
+### Study room tab (RX140 + ESP-01S study room node)
 
-The bathroom node (Renesas RX140 + ESP-01S Wi-Fi module) is the bathroom's
-environment/status node: gas (only if a sensor is fitted), optional light,
-Wi-Fi RSSI, uptime and firmware. Its TSL2591 light sensor is optional/temporary
-and planned to move to the nRF54L15 DK extension board. Current firmware:
-`bathroom_node` 1.4.4 (first version live on MQTT). The node publishes by itself over
-MQTT/TLS, no hub involved; the page subscribes to two topics:
+The study room node (Renesas RX140 + ESP-01S Wi-Fi module + BME680; until 2026-12-24 the bathroom node) measures
+temperature, humidity and pressure. Firmware: `study_room_node` 2.x. Once a minute it wakes up, measures, publishes
+over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to two topics:
 
-- `<prefix>/bathroom/status`: retained `online` / `offline` (last will).
-- `<prefix>/bathroom/state`: retained JSON every 60 s:
-  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"lux" (-1 = no reading),
-  "gas_mv" (-1 = no gas sensor fitted),"gas_alarm":0|1,"warmup":0|1,"ack":0|1,"sw1":count}`.
+- `<prefix>/study_room/status`: retained `online` / `offline` (last will; stays `online` while the node sleeps).
+- `<prefix>/study_room/state`: retained JSON every 60 s:
+  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s","env":{"ok","temp_c","humidity","pressure_hpa","diag"}}`,
+  without the three values when `ok` is false.
 
-`cleanBathroom()` validates every field (types, ranges, `lux` 0..100000,
-flags only 0/1, unknown fields dropped, payload size capped like the others).
-`pickBathroom()` decides online/offline the same way as the Wi-Fi plant node:
-offline on the last will or when the state is older than 180 s (its `ts` on
-the hub-synchronised clock, else the receive time). `bathroomModel()` builds
-the tiles: Light (lux with 1 decimal, rated like the living-room tile, N/A
-when `lux` is -1), Wi-Fi signal, firmware, uptime (last report + its age, also on the topology card), button presses; the gas
-tiles and the ALARM badge appear only when `gas_mv >= 0`. The node appears in
-the Bathroom of the topology with a direct MQTT link to the broker. No history
-chart; the old `kitchen` topics are no longer read.
+`cleanStudy()` validates every field (types, ranges, unknown fields dropped, payload size capped like the others).
+`pickStudy()` decides online/offline the same way as the Wi-Fi plant node: offline on the last will or when the state
+is older than 180 s (its `ts` on the hub-synchronised clock, else the receive time). `studyTiles()` builds the tiles:
+temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, firmware, uptime (last report + its age,
+also on the topology card). The node appears in the Study room of the topology with a direct MQTT link to the broker.
+No history chart; the old `bathroom` topics are no longer read.
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
