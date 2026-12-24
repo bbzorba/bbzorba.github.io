@@ -209,8 +209,9 @@ over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to
   without the three values when `ok` is false.
 
 `cleanStudy()` validates every field (types, ranges, unknown fields dropped, payload size capped like the others).
-`pickStudy()` decides online/offline the same way as the Wi-Fi plant node: offline on the last will or when the state
-is older than 180 s (its `ts` on the hub-synchronised clock, else the receive time). `studyTiles()` builds the tiles:
+`pickStudy()` decides online/offline: offline on the last will or when the state is older than 180 s. A report received
+live is as old as the time since it arrived; a retained one is dated by its `ts` (hub-synchronised clock), and a retained
+one without `ts` has an unknown age, so the node shows offline until a live report arrives. `studyTiles()` builds the tiles:
 temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, firmware, uptime (last report + its age,
 also on the topology card). The node appears in the Study room of the topology with a direct MQTT link to the broker.
 The old `bathroom` topics are no longer read.

@@ -699,18 +699,33 @@ test('cleanStudy: wrong types and out-of-range values rejected, strings cut', fu
     assert.deepStrictEqual(L.cleanStudy({ env: { ok: true, temp_c: 0, humidity: 0, pressure_hpa: 300 } }).env, [0, 0, 300], 'zero is a reading');
 });
 
-test('pickStudy: freshness by ts (hub clock) or receive time, last will', function () {
+test('pickStudy: a live report is as old as its arrival, a retained one as its ts; last will', function () {
     var s = spick({});
     assert.strictEqual(s.online, true); assert.strictEqual(s.age_s, 30); assert.strictEqual(s.env[1], 55.33); assert.strictEqual(s.rx, undefined);
     assert.strictEqual(spick({ status: null }).online, true, 'no status message yet is fine');
-    assert.strictEqual(spick({ nowS: 1790000000 + L.NODE_STALE_S - 1 }).online, true);
-    assert.strictEqual(spick({ nowS: 1790000000 + L.NODE_STALE_S + 1 }).online, false, 'no state for > 180 s');
+    var late = 1790000000000 + (L.NODE_STALE_S + 1) * 1000;
+    assert.strictEqual(spick({ nowMs: late }).online, false, 'no state for > 180 s');
     assert.strictEqual(spick({ status: 'offline' }).online, false, 'last will');
     assert.strictEqual(spick({ status: 'offline' }).env, undefined, 'no old values while offline');
     var none = spick({}, null); assert.deepStrictEqual([none.online, none.age_s], [false, null]);
-    assert.strictEqual(spick({}, { ts: undefined }).online, true, 'no ts: receive time counts');
-    assert.strictEqual(spick({ nowMs: 1790000000000 + (L.NODE_STALE_S + 1) * 1000 }, { ts: undefined }).online, false);
-    assert.strictEqual(spick({ nowS: 1789999990 }).age_s, 0, 'node clock ahead is not a negative age');
+    assert.strictEqual(spick({}, { ts: undefined }).online, true, 'live without ts');
+    assert.strictEqual(spick({ nowMs: late }, { ts: undefined }).online, false);
+    // browser clock 10 min ahead, no hub to correct it
+    var ahead = spick({ nowS: 1790000630 });
+    assert.deepStrictEqual([ahead.online, ahead.age_s], [true, 30]);
+});
+
+test('pickStudy: retained report', function () {
+    var kept = function (over, ts) {
+        var node = Object.assign(L.cleanStudy(Object.assign({}, STUDY, { ts: ts })), { rx: null });
+        return L.pickStudy(Object.assign({ node: node, status: 'online', nowS: 1790000030, nowMs: 1790000030000 }, over));
+    };
+    assert.deepStrictEqual([kept({}, STUDY.ts).online, kept({}, STUDY.ts).age_s], [true, 30]);
+    assert.strictEqual(kept({ nowS: 1790000000 + L.NODE_STALE_S - 1 }, STUDY.ts).online, true);
+    assert.strictEqual(kept({ nowS: 1790000000 + L.NODE_STALE_S + 1 }, STUDY.ts).online, false);
+    assert.strictEqual(kept({ nowS: 1789999990 }, STUDY.ts).age_s, 0, 'node clock ahead is not a negative age');
+    var s = kept({}, undefined);
+    assert.deepStrictEqual([s.online, s.age_s, s.env], [false, null, undefined], 'no ts: age unknown');
 });
 
 test('studyTiles: climate rated like the bedroom, N/A without a reading and while offline', function () {

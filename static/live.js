@@ -317,15 +317,16 @@ function cleanStudy(m) {
     return out;
 }
 
-// Online = a status other than 'offline' and a state that is not older than NODE_STALE_S
-// (its ts on the hub-synchronised clock, else the time it was received). The node sleeps between
+// Online = a status other than 'offline' and a state that is not older than NODE_STALE_S. The node sleeps between
 // its reports and says goodbye first, so its status stays 'online' meanwhile.
-// o = { node: cleanStudy() + rx (ms), status, nowS, nowMs } -> cleanStudy() fields + { online, age_s } | { online: false, age_s: null | s }
+// Age: a report received live is as old as its arrival (right even with a wrong browser clock); a retained one can only
+// be dated by its ts (hub-synchronised clock), and without one its age is unknown.
+// o = { node: cleanStudy() + rx (receive time in ms, null = retained), status, nowS, nowMs } -> cleanStudy() fields + { online, age_s } | { online: false, age_s: null | s }
 function pickStudy(o) {
     var n = o.node;
     if (!n) return { online: false, age_s: null };
-    var age = n.ts !== null ? Math.max(0, o.nowS - n.ts) : Math.max(0, (o.nowMs - n.rx) / 1000);
-    var sel = { online: o.status !== 'offline' && age < NODE_STALE_S, age_s: age };
+    var age = n.rx !== null ? Math.max(0, (o.nowMs - n.rx) / 1000) : n.ts !== null ? Math.max(0, o.nowS - n.ts) : null;
+    var sel = { online: o.status !== 'offline' && age !== null && age < NODE_STALE_S, age_s: age };
     if (sel.online) for (var k in n) if (k !== 'rx') sel[k] = n[k];
     return sel;
 }
@@ -1926,7 +1927,7 @@ function start() {
                     applyLiving(false);
                 } else if (topic === PREFIX + '/study_room/state') {
                     var nb = cleanStudy(msg);
-                    if (nb) { nb.rx = Date.now(); nodeStudy = nb; addStudyPoint(nb, packet && packet.retain); } else warn('study_room/state', 'invalid payload');
+                    if (nb) { nb.rx = packet && packet.retain ? null : Date.now(); nodeStudy = nb; addStudyPoint(nb, packet && packet.retain); } else warn('study_room/state', 'invalid payload');
                     applyStudy(false);
                 } else if (topic === PREFIX + '/study_room/history') {
                     setStudyHistory(msg);
