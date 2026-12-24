@@ -740,6 +740,31 @@ test('living room gas (MQ-2): present, absent, alarm, warm-up', function () {
     assert.strictEqual(c({ gas_mv: 'x', gas_alarm: 1 }).gas_alarm, null, 'bad types dropped');
 });
 
+test('study room history: the node\'s 24 h plus live reports, separate from the bedroom, kept while it is offline', function () {
+    var T = 1798113300, skew = L.getSkew(), bed = L.sortedRows().length;
+    L.setSkew(T + 100 - Date.now() / 1000);
+    L.setStudyHistory({ step: 300, end: T, temp_c: [22.4, null, 22.6], humidity: [50.4, null, 52], pressure_hpa: [960, null, 959.9] });
+    assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[22.4, 50.4, 960], [22.6, 52, 959.9]], 'a gap stays a gap');
+    assert.strictEqual(L.studyRows()[0][0], T - 600 + 150);
+    var rep = L.cleanStudy({ ts: T + 60, env: { ok: true, temp_c: 23, humidity: 53, pressure_hpa: 960.1 } });
+    L.addStudyPoint(rep, true);
+    assert.deepStrictEqual(L.studyRows().slice(-1)[0], [T + 60, 23, 53, 960.1], 'live report instead of the running average');
+    assert.strictEqual(L.studyRows().length, 2);
+    var noTime = L.cleanStudy({ env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } });
+    L.addStudyPoint(noTime, true);
+    L.addStudyPoint(L.cleanStudy({ ts: T + 90, env: { ok: false } }), false);
+    L.addStudyPoint(L.cleanStudy({ ts: T + 90000, env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } }), false);
+    assert.strictEqual(L.studyRows().length, 2, 'no time, no reading or a time in the future: not charted');
+    quiet(function () {
+        L.setStudyHistory('x'); L.setStudyHistory({ step: 300, end: 5 });
+        assert.strictEqual(L.studyRows().length, 2, 'a bad message changes nothing');
+        L.setStudyHistory({ step: 300, end: T, temp_c: ['<b>', 999, 22.6], humidity: [500, -1, 52] });
+        assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[23, 53, 960.1]], 'implausible values dropped');
+    });
+    assert.strictEqual(L.sortedRows().length, bed, 'the bedroom charts are not touched');
+    L.setSkew(skew);
+});
+
 test('study room: the page reads its topics and no old ones', function () {
     var fs = require('fs'), path = require('path');
     var js = fs.readFileSync(path.join(__dirname, '..', 'static', 'live.js'), 'utf8'), html = fs.readFileSync(path.join(__dirname, '..', 'templates', 'live.html'), 'utf8');

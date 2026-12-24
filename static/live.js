@@ -390,13 +390,15 @@ function prune() {
     var cut = nowS() - DAY - histStep;
     for (var k in points) if (+k < cut) delete points[k];
     for (var h in hist) if (+h < cut) delete hist[h];
+    for (var s in studyPoints) if (+s < cut) delete studyPoints[s];
     rows = null;
 }
 
-function liveRows() {
-    return Object.keys(points).map(Number).sort(function (a, b) { return a - b; })
-        .map(function (k) { return [k].concat(points[k]); });
+function rowsOf(pts) {
+    return Object.keys(pts).map(Number).sort(function (a, b) { return a - b; })
+        .map(function (k) { return [k].concat(pts[k]); });
 }
+function liveRows() { return rowsOf(points); }
 
 // true if a live point (sorted keys) lies in [from, to)
 function hasLive(keys, from, to) {
@@ -405,18 +407,20 @@ function hasLive(keys, from, to) {
     return lo < keys.length && keys[lo] < to;
 }
 
-function sortedRows() {
-    if (!rows) {
-        var live = liveRows(), keys = live.map(function (r) { return r[0]; });
-        rows = live;
-        for (var h in hist) {
-            var b = +h;
-            // an average over [b, b + step) is plotted at the middle of its slot,
-            // but never later than now (the newest slot is still running)
-            if (!hasLive(keys, b, b + histStep)) rows.push([Math.min(b + histStep / 2, nowS())].concat(hist[h]));
-        }
-        rows.sort(function (a, b) { return a[0] - b[0]; });
+// Live rows [ts, values..] plus the averages (slot start -> values) of the slots without a live row, sorted by time
+function mergeRows(live, slots, step) {
+    var keys = live.map(function (r) { return r[0]; }), out = live.slice();
+    for (var h in slots) {
+        var b = +h;
+        // an average over [b, b + step) is plotted at the middle of its slot,
+        // but never later than now (the newest slot is still running)
+        if (!hasLive(keys, b, b + step)) out.push([Math.min(b + step / 2, nowS())].concat(slots[h]));
     }
+    return out.sort(function (a, b) { return a[0] - b[0]; });
+}
+
+function sortedRows() {
+    if (!rows) rows = mergeRows(liveRows(), hist, histStep);
     return rows;
 }
 
@@ -538,6 +542,27 @@ function setHistory(h) {
     if (d > skew && d < DAY) skew = d;
     prune();
 }
+
+// Study room: the node stores its own 24 h (in its flash, so a power cut does not lose them) and publishes them retained on
+// <prefix>/study_room/history, same format as the hub's: the broker still has them while the node is unplugged. Every
+// message is complete and replaces the previous one. In between, the live reports are added.
+var studyPoints = {}, studyHist = { step: 300, slots: {} };   // slot start (s) -> [temperature, humidity, pressure]
+function setStudyHistory(h) {
+    var r = parseHistory(h), out = {};
+    if (!r) return;
+    for (var b in r.slots) {
+        var v = r.slots[b].slice(0, 3);
+        if (v.some(function (x) { return x !== null; })) out[b] = v;
+    }
+    studyHist = { step: r.step, slots: out };
+}
+// node = cleanStudy(); a retained report without a time may be old: shown, but not charted
+function addStudyPoint(node, retained) {
+    var ts = node.ts !== null ? node.ts : retained ? null : nowS();
+    if (ts === null || ts > nowS() + 600 || !node.env.some(function (v) { return v !== null; })) return;
+    studyPoints[Math.floor(ts / BUCKET) * BUCKET] = node.env.slice(0, 3);
+}
+function studyRows() { return mergeRows(rowsOf(studyPoints), studyHist.slots, studyHist.step); }
 
 // Chart data for the plants: the lines of the plants with at least one
 // reading at or after x0 (others are left out), and every time any of them
@@ -1473,7 +1498,11 @@ function marker(k, x, y, r, cls) {
 }
 
 function buildCharts() {
-    var html = SERIES.map(function (s, i) {
+    // id: suffix of the element ids; i: index into SERIES; the study room has the bedroom's first three with its own data
+    var defs = SERIES.map(function (s, i) { return { id: String(i), i: i, study: false }; })
+        .concat([0, 1, 2].map(function (i) { return { id: 'S' + i, i: i, study: true }; }));
+    var html = defs.map(function (d) {
+        var s = SERIES[d.i], i = d.id;
         return '<section class="live-card chart-card' + (s.multi ? ' chart-wide' : '') + '">' +
             '<div class="chart-head"><h3>' + esc(s.name) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
             '<p class="chart-meta" id="meta' + i + '">&nbsp;</p>' +
@@ -1483,10 +1512,11 @@ function buildCharts() {
     });
     // room values (0..3) under the Bedroom tab, light and soil under the Living room tab
     document.getElementById('charts-bedroom').innerHTML = html.slice(0, 4).join('');
-    document.getElementById('charts-living').innerHTML = html.slice(4).join('');
-    SERIES.forEach(function (s, i) {
-        var el = document.getElementById('chart' + i);
-        var c = { i: i, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),
+    document.getElementById('charts-living').innerHTML = html.slice(4, SERIES.length).join('');
+    document.getElementById('charts-study').innerHTML = html.slice(SERIES.length).join('');
+    defs.forEach(function (d) {
+        var s = SERIES[d.i], i = d.id, el = document.getElementById('chart' + i);
+        var c = { i: d.i, id: d.id, study: d.study, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),
                   data: [], active: null, x: null, y: null, hl: null, hidden: {}, lines: [], legendKey: '' };
         charts.push(c);
         el.addEventListener('pointerdown', function (ev) { point(c, ev); });
@@ -1601,7 +1631,7 @@ function draw(c) {
     if (!W || !H) return;
     var now = nowS(), x0 = now - DAY;
     var L = 40, R = 8, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
-    var nowEl = document.getElementById('now' + c.i), vs = [], bands = [], meta, shown = [], empty = '';
+    var nowEl = document.getElementById('now' + c.id), vs = [], bands = [], meta, shown = [], empty = '';
 
     if (s.multi) {
         // one line per plant with readings in the window; hidden ones are not drawn
@@ -1638,14 +1668,15 @@ function draw(c) {
     } else {
         // light: living room online but the sensor N/A now: the old zeros are not shown
         var noLight = s.key === 'lux' && living.online && latest[4] === null;
-        c.data = noLight ? [] : sortedRows().filter(function (r) { return r[0] >= x0 && r[0] <= now && r[c.i + 1] !== null; })
+        var cur = c.study ? (studySel.online && studySel.env ? studySel.env[c.i] : null) : latest[c.i];
+        c.data = noLight ? [] : (c.study ? studyRows() : sortedRows()).filter(function (r) { return r[0] >= x0 && r[0] <= now && r[c.i + 1] !== null; })
             .map(function (r) { return [r[0], r[c.i + 1]]; });
         vs = c.data.map(function (d) { return d[1]; });
         bands = s.band ? [s.band] : s.plain ? [] : [s.good];
         // Header: current value with its level, and 24 h min/max
-        var lv = level(c.i, latest[c.i]);
-        nowEl.textContent = fmtVal(c.i, latest[c.i]);
-        nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : (s.plain && latest[c.i] !== null ? '' : 'na'));
+        var lv = level(c.i, cur);
+        nowEl.textContent = fmtVal(c.i, cur);
+        nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : (s.plain && cur !== null ? '' : 'na'));
         meta = s.bandText;
         if (c.data.length)
             meta = 'min ' + fixed(Math.min.apply(null, vs), s.dec) + ' · max ' + fixed(Math.max.apply(null, vs), s.dec) +
@@ -1653,7 +1684,7 @@ function draw(c) {
         else
             empty = s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? (living.online ? 'Light sensor not available' : 'No light readings yet') : 'Collecting readings…';
     }
-    document.getElementById('meta' + c.i).textContent = meta;
+    document.getElementById('meta' + c.id).textContent = meta;
 
     var dom = yDomain(s, vs, bands), lo = dom[0], hi = dom[1], st = dom[2];
     var X = function (t) { return L + (t - x0) / DAY * pw; };
@@ -1685,7 +1716,7 @@ function draw(c) {
 
     // lines and markers never leave the plot area (a little room for the markers)
     var P = 5;
-    out.push('<clipPath id="clip' + c.i + '"><rect x="' + (L - P) + '" y="' + (T - P) + '" width="' + (pw + 2 * P) + '" height="' + (ph + 2 * P) + '"/></clipPath><g clip-path="url(#clip' + c.i + ')">');
+    out.push('<clipPath id="clip' + c.id + '"><rect x="' + (L - P) + '" y="' + (T - P) + '" width="' + (pw + 2 * P) + '" height="' + (ph + 2 * P) + '"/></clipPath><g clip-path="url(#clip' + c.id + ')">');
     if (s.multi && shown.length) {
         // highlighted line last, so it is drawn on top
         shown.slice().sort(function (a, b) { return (a.k === c.hl) - (b.k === c.hl); }).forEach(function (l) {
@@ -1804,7 +1835,7 @@ function showStatus() {
     // the Drone/Rover tab goes N/A by itself (it can also be live on its own topic)
     var stale = hubOnline === false || (age !== null && !live);
     if (applyLiving(false)) drawCharts();   // the Wi-Fi node went stale / came back
-    applyStudy(false);
+    if (applyStudy(false)) drawCharts();
     var wifiLiv = livingSel.src === 'wifi';
     ['bedroom', 'living', 'hub'].forEach(function (k) {
         var p = document.getElementById('panel-' + k);
@@ -1863,7 +1894,7 @@ function start() {
         client.subscribe([PREFIX + '/history', PREFIX + '/history/+',
                           PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros',
                           PREFIX + '/living_room/state', PREFIX + '/living_room/status',
-                          PREFIX + '/study_room/state', PREFIX + '/study_room/status']);
+                          PREFIX + '/study_room/state', PREFIX + '/study_room/status', PREFIX + '/study_room/history']);
     });
     client.on('message', function (topic, payload, packet) {
         if (topic === PREFIX + '/living_room/status') {
@@ -1895,8 +1926,10 @@ function start() {
                     applyLiving(false);
                 } else if (topic === PREFIX + '/study_room/state') {
                     var nb = cleanStudy(msg);
-                    if (nb) { nb.rx = Date.now(); nodeStudy = nb; } else warn('study_room/state', 'invalid payload');
+                    if (nb) { nb.rx = Date.now(); nodeStudy = nb; addStudyPoint(nb, packet && packet.retain); } else warn('study_room/state', 'invalid payload');
                     applyStudy(false);
+                } else if (topic === PREFIX + '/study_room/history') {
+                    setStudyHistory(msg);
                 } else if (topic === PREFIX + '/rover/state') {
                     directRover = cleanRover(msg) || directRover;
                     renderRover(); showStatus();
@@ -1945,7 +1978,7 @@ if (typeof module !== 'undefined' && module.exports) {
         plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, gasTile: gasTile, pickStudy: pickStudy, studyTiles: studyTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
-        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows,
+        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setStudyHistory: setStudyHistory, addStudyPoint: addStudyPoint, studyRows: studyRows,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
         MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel,
         m7Status: m7Status, healthTile: healthTile, EXPECTED_BENCH_FAILS: EXPECTED_BENCH_FAILS, ROOMS: ROOMS, roomName: roomName, meshRooms: meshRooms, roomText: roomText, meshWalls: meshWalls };

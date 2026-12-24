@@ -201,7 +201,7 @@ topology shows MQ-2 on the plant node. No history chart.
 
 The study room node (Renesas RX140 + ESP-01S Wi-Fi module + BME680; until 2026-12-24 the bathroom node) measures
 temperature, humidity and pressure. Firmware: `study_room_node` 2.x. Once a minute it wakes up, measures, publishes
-over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to two topics:
+over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to three topics (the third is the history, below):
 
 - `<prefix>/study_room/status`: retained `online` / `offline` (last will; stays `online` while the node sleeps).
 - `<prefix>/study_room/state`: retained JSON every 60 s:
@@ -213,7 +213,14 @@ over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to
 is older than 180 s (its `ts` on the hub-synchronised clock, else the receive time). `studyTiles()` builds the tiles:
 temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, firmware, uptime (last report + its age,
 also on the topology card). The node appears in the Study room of the topology with a direct MQTT link to the broker.
-No history chart; the old `bathroom` topics are no longer read.
+The old `bathroom` topics are no longer read.
+
+24 h charts (temperature, humidity, pressure; the bedroom's chart code with its own data): the node keeps 5-minute
+averages in its own flash and publishes all of them, retained, on `<prefix>/study_room/history` whenever a new
+5-minute slot starts: `{"step":300,"end","temp_c":[..],"humidity":[..],"pressure_hpa":[..]}`, null = no value (at most
+~5 KB). `setStudyHistory()` validates it with the hub's `parseHistory()` and replaces the previous message;
+`addStudyPoint()` adds the live reports in between. The charts stay while the node is offline or unplugged; a power
+cut loses at most the running 5 minutes.
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`

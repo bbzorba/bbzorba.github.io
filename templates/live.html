@@ -55,6 +55,11 @@
             <div class="live-grid live-grid-4" id="study"></div>
             <p class="muted study-note">Study room node (Renesas RX140 + ESP-01S Wi-Fi, BME680 sensor): it wakes up once a minute, measures, reports straight to the broker and sleeps again to save power.</p>
         </section>
+        <div class="charts-head">
+            <h2>Last 24 hours</h2>
+            <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value. Shaded band: the comfortable range. The node stores these values, so they stay when it is unplugged.</p>
+        </div>
+        <div class="charts" id="charts-study"></div>
     </div>
 
     <div id="panel-rover" role="tabpanel" aria-labelledby="tab-rover" hidden>
@@ -101,7 +106,7 @@
 
 <style>
 .live-status { font-weight: 500; }
-.live-tabs { display: flex; gap: 8px; margin: 8px 0 4px; border-bottom: 1px solid var(--line); }
+.live-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; border-bottom: 1px solid var(--line); }
 .live-tabs button { font: 600 0.95rem var(--font); color: var(--muted); background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 14px; cursor: pointer; margin-bottom: -1px; }
 .live-tabs button[aria-selected="true"] { color: var(--text, inherit); border-bottom-color: var(--accent, var(--ok)); }
 .live-tabs button:focus-visible { outline: 2px solid var(--accent, var(--ok)); outline-offset: 2px; }
