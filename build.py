@@ -106,6 +106,7 @@ def main():
     render("/hardware", "hardware.html", hw=load_json("hardware.json"))
     render("/drones", "drones.html")
     render("/live", "live.html")
+    render("/live/values", "live_values.html")
     render("/travel_blog", "blog.html", posts=posts)
     render("/contact", "contact.html")
     render("/sports", "sports.html")

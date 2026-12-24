@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% set title = "Live Lab values" %}
+{% block head_extra %}<link rel="preconnect" href="https://broker.hivemq.com:8884">{% endblock %}
+{% block csp_connect %} wss://broker.hivemq.com:8884{% endblock %}
+{% block csp_worker %} blob:{% endblock %}
+{% block content %}
+
+<p class="kicker"><a id="list-back" href="/live/">← Live Lab</a></p>
+<h1 id="list-title">Last 24 hours</h1>
+<p class="muted">Averages over 5 minutes from the last 24 hours, newest first, in your local time.</p>
+
+<nav class="list-nav" id="list-rooms" aria-label="Rooms"></nav>
+<nav class="list-nav list-nav-2" id="list-sensors" aria-label="Sensors"></nav>
+
+<section class="live-card live-grid live-grid-4" id="list-sum" hidden></section>
+<p id="list-tools" class="list-tools" hidden><label for="list-jump">Go to</label> <select id="list-jump"></select></p>
+<p id="list-empty" role="status">Loading…</p>
+<table id="list-table" class="list-table" hidden>
+    <thead><tr><th scope="col">Time</th><th scope="col">Value</th><th scope="col">Rating</th></tr></thead>
+    <tbody id="list-body"></tbody>
+</table>
+
+<style>
+.list-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 0; }
+.list-nav a { padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font-size: .92rem; font-weight: 500; text-decoration: none; }
+.list-nav a:hover { border-color: var(--accent); }
+.list-nav a[aria-current] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.list-nav-2 a { font-size: .85rem; padding: 4px 12px; }
+.live-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px 22px; margin: 18px 0; }
+.live-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 14px; }
+.live-grid-4[hidden], .list-table[hidden], .list-tools[hidden] { display: none; }
+@media (max-width: 720px) { .live-grid-4 { grid-template-columns: 1fr 1fr; } }
+.live-k { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.live-v { font: 600 1.35rem var(--font-head); font-variant-numeric: tabular-nums; }
+.live-lvl { color: var(--muted); font-size: 0.8rem; }
+.list-tools { margin: 0 0 10px; }
+.list-tools select { font: inherit; font-size: .92rem; padding: 5px 10px; margin-left: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.list-table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
+.list-table { overflow: hidden; }
+.list-table th, .list-table td { padding: 7px 22px; text-align: left; border: 0; border-top: 1px solid var(--line); }
+.list-table thead th { border-top: 0; color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+.list-table td:first-child { width: 32%; color: var(--muted); white-space: nowrap; }
+.list-table td:nth-child(2) { width: 34%; font-weight: 600; }
+.list-table td:nth-child(3) { font-size: .88rem; white-space: nowrap; }
+.list-table td:nth-child(3):not(:empty)::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+.list-table .lvl-good td:nth-child(3)::before { background: var(--ok); } .list-table .lvl-fair td:nth-child(3)::before { background: var(--warn); } .list-table .lvl-poor td:nth-child(3)::before { background: var(--bad); }
+.list-table .list-day th { background: var(--surface-2); font: 600 .95rem var(--font-head); }
+.list-table .list-gap td { color: var(--muted); font-weight: 400; font-style: italic; }
+.list-table tr[id] { scroll-margin-top: 80px; }
+#list-title { scroll-margin-top: 120px; }
+@media (max-width: 520px) { .list-table th, .list-table td { padding: 7px 12px; } .list-table td:first-child { width: 26%; } }
+</style>
+
+<script src="/static/vendor/mqtt-5.10.1.min.js" integrity="sha384-u4uqeACkFcoKl57rBQJHVGDd1pqhW4w8X3WjTu1ZksPdxoLqdt34jpoNkJisE25W"></script>
+<script src="/static/live.js?v={{ build_id }}"></script>
+
+{% endblock %}

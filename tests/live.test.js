@@ -735,9 +735,10 @@ test('studyTiles: climate rated like the bedroom, N/A without a reading and whil
         assert.deepStrictEqual(tileOf(t, L.SERIES[i].name), [L.SERIES[i].name, L.fmtVal(i, STUDY.env[L.SERIES[i].key]), 'lvl-' + lv[0], lv[1]]);
     });
     assert.deepStrictEqual(tileOf(t, 'Wi-Fi signal').slice(1), ['-58 dBm', 'lvl-good', 'Good']);
-    assert.strictEqual(tileOf(t, 'Firmware')[1], '2.0.0'); assert.strictEqual(tileOf(t, 'Uptime')[1], '1 h 0 min');
+    assert.strictEqual(tileOf(t, 'Uptime')[1], '1 h 0 min');
+    assert.ok(!t.some(function (x) { return x[0] === 'Firmware'; }), 'no firmware version on the page');
     var bad = L.studyTiles(spick({}, { env: { ok: false, diag: 'timeout' } }));
-    assert.deepStrictEqual(bad.slice(0, 3).map(function (x) { return x[1]; }), ['N/A', 'N/A', 'N/A']); assert.strictEqual(tileOf(bad, 'Firmware')[1], '2.0.0');
+    assert.deepStrictEqual(bad.slice(0, 3).map(function (x) { return x[1]; }), ['N/A', 'N/A', 'N/A']);
     [spick({ status: 'offline' }), undefined].forEach(function (s) { L.studyTiles(s).forEach(function (x) { assert.strictEqual(x[1], 'N/A', x[0]); }); });
 });
 
@@ -787,10 +788,55 @@ test('study room: the page reads its topics and no old ones', function () {
     assert.ok(js.indexOf('/kitchen/') < 0 && js.indexOf('/bathroom/') < 0 && html.toLowerCase().indexOf('bathroom') < 0);
 });
 
-test('studyTiles: plain text (escaped by tiles() on render)', function () {
-    var t = L.studyTiles(Object.assign({ online: true, age_s: 1 }, L.cleanStudy({ fw: '<b>x</b>' })));
-    assert.strictEqual(tileOf(t, 'Firmware')[1], '<b>x</b>');   // only cleaned of control chars; esc() happens in tiles()
-    assert.strictEqual(L.esc(tileOf(t, 'Firmware')[1]), '&lt;b&gt;x&lt;/b&gt;');
+test('dashboard: first tab, one column per node, offline = N/A, every link leads to a list', function () {
+    assert.strictEqual(L.TABS[0], 'dashboard');
+    var html = require('fs').readFileSync(path.join(__dirname, '..', 'templates', 'live.html'), 'utf8');
+    L.TABS.forEach(function (k) { assert.ok(html.indexOf('id="tab-' + k + '"') > 0 && html.indexOf('id="panel-' + k + '"') > 0, k); });
+    var ids = L.LISTS.map(function (x) { return x.id; });
+    function cols(o) { return L.meshModel(meshInput(o)).dash; }
+    var on = cols({ study: spick({}), hubLive: true });
+    assert.deepStrictEqual(on.map(function (c) { return c.name; }), ['Bedroom', 'Living room', 'Study room', 'Drone/Rover']);
+    on.forEach(function (c) {
+        assert.ok(L.TABS.indexOf(c.tab) > 0, c.tab);
+        c.rows.forEach(function (x) { if (x.list) assert.ok(ids.indexOf(x.list) >= 0, x.list); });
+    });
+    assert.ok(on[2].online && on[2].rows.some(function (x) { return x.k === 'Uptime' && x.v === '1 h 0 min'; }));
+    assert.ok(on[0].rows.some(function (x) { return x.k === 'Uptime'; }), 'hub uptime');
+    var off = cols({ hubLive: false, lr: null, rover: null, roverDirect: false });
+    off.forEach(function (c) { assert.strictEqual(c.online, false, c.name); c.rows.forEach(function (x) { assert.strictEqual(x.v, 'N/A', c.name + ' ' + x.k); assert.strictEqual(x.lvl, null); }); });
+});
+
+test('24 h lists: every sensor of every node gets exactly its own values', function () {
+    var skew = 0, now = 1797900123, end = Math.floor(now / 300) * 300, N = 288;
+    var at = function (i, k) { return i === 0 ? 20 + k % 5 : i === 1 ? 40 + k % 9 : i === 2 ? 950 + k % 7 : i === 3 ? 600 + k : i === 4 ? 100 + k : (i * 7 + k) % 100; };
+    var keys = ['temp_c', 'humidity', 'pressure_hpa', 'co2_ppm', 'lux', 'soil1', 'soil2', 'soil3', 'soil4', 'soil5', 'soil6'];
+    var realNow = Date.now; Date.now = function () { return now * 1000; };
+    try {
+        L.setSkew(skew);
+        keys.forEach(function (key, i) { var h = { step: 300, end: end }; h[key] = []; for (var k = 0; k < N; k++) h[key].push(k === 100 ? null : at(i, k)); L.setHistory(h); });
+        var sh = { step: 300, end: end, temp_c: [], humidity: [], pressure_hpa: [] };
+        for (var k = 0; k < N; k++) { sh.temp_c.push(k === 100 ? null : 15 + k % 4); sh.humidity.push(k === 100 ? null : 60 + k % 4); sh.pressure_hpa.push(k === 100 ? null : 980 + k % 4); }
+        L.setStudyHistory(sh);
+        var m7 = new Array(N + 1).join('1').split(''), he = m7.slice(); m7[100] = he[100] = '-'; m7[50] = '0'; he[60] = '0';
+        L.setRoverHistory({ step: 300, end: end, m7: m7.join(''), health: he.join('') }, true);
+        assert.strictEqual(L.LISTS.length, 4 + 1 + 6 + 3 + 2);
+        L.LISTS.forEach(function (d) {
+            var l = L.listRows(d, now);
+            assert.strictEqual(l.rows.length, 288, d.id);
+            assert.strictEqual(l.rows[0].t, end, d.id + ': newest first');
+            assert.strictEqual(l.rows[287].t, end - 287 * 300, d.id);
+            l.rows.forEach(function (x, n) {
+                var k = 287 - n, want = d.strip ? +(d.strip === 'm7' ? m7 : he)[k] : d.room === 'study' ? [15, 60, 980][d.i] + k % 4 : at(d.i, k);
+                assert.strictEqual(x.v, k === 100 ? null : want, d.id + ' slot ' + k);
+            });
+            assert.strictEqual(L.listRuns(l).length, 288, d.id + ': one gap row');
+            assert.ok(/^(\d+(\.\d)? (°C|%|hPa|ppm|lx)|Responding|Healthy)$/.test(L.listValue(d, l.rows[0].v)[0]), d.id + ' ' + L.listValue(d, l.rows[0].v)[0]);
+        });
+        // a day and an hour later: 23 h of it are left as nothing, the last value is still named
+        var late = L.listRows(L.LISTS[0], now + 90000);
+        assert.ok(late.rows.every(function (x) { return x.v === null; })); assert.strictEqual(late.last.t, end);
+        assert.strictEqual(L.listRuns(late).length, 1);
+    } finally { Date.now = realNow; L.setSkew(0); }
 });
 
 test('study room uptime: counts on between reports, card and topology agree', function () {

@@ -181,12 +181,25 @@ Value colours (green, yellow, red) and the comfortable bands are set in
 the sensor's station pressure (about 60 hPa below sea level at Munich),
 and its range is set for that.
 
-The Hub tab also draws the home network as an SVG "mesh topology" (house
+The Dashboard tab also draws the home network as an SVG "mesh topology" (house
 with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
 node, study room node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
 broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
+
+### Dashboard tab and the 24 h value lists
+
+The first tab (`#dashboard`, the page without a hash; the old `#hub` leads there too) has one column per node with its
+online state and current values (`dashModel()`, part of `meshModel()`, so columns and drawing cannot disagree), then the
+home network drawing and the hub's own values. A column's head opens the room's tab.
+
+A value's name opens `/live/values/#<room>/<sensor>` (`templates/live_values.html`, same `live.js`: `LISTS`, `listRows()`,
+`startList()`): all 5-minute averages of the last 24 h, newest first, with latest/lowest/highest/average. It reads the same
+retained history topics as the charts; slots the nodes have no value for come from what this browser received live, the rest
+says "no reading". Only 24 h exist anywhere, so older dates cannot be shown. Lists: bedroom temperature, humidity, pressure,
+CO2; living room light and six plants; study room temperature, humidity, pressure; rover flight controller and sensor health.
+Values without a history (gas, signal strength, uptime, rover attitude/power) have no list.
 
 ### Living room gas sensor (MQ-2 on the plant node)
 
@@ -212,7 +225,7 @@ over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to
 `pickStudy()` decides online/offline: offline on the last will or when the state is older than 180 s. A report received
 live is as old as the time since it arrived; a retained one is dated by its `ts` (hub-synchronised clock), and a retained
 one without `ts` has an unknown age, so the node shows offline until a live report arrives. `studyTiles()` builds the tiles:
-temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, firmware, uptime (last report + its age,
+temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, uptime (last report + its age,
 also on the topology card). The node appears in the Study room of the topology with a direct MQTT link to the broker.
 The old `bathroom` topics are no longer read.
 

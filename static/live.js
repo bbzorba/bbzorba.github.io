@@ -343,7 +343,6 @@ function studyTiles(sel) {
         var v = on ? sel.env[i] : null, lv = level(i, v);
         return [SERIES[i].name, fmtVal(i, v), lv ? 'lvl-' + lv[0] : 'na', lv ? lv[1] : 'not available'];
     }).concat([signalTile(on ? sel.rssi : null, true),
-        ['Firmware', on && sel.fw ? sel.fw : 'N/A'],
         ['Uptime', studyUptime(on ? sel : null)]]);
 }
 
@@ -385,10 +384,11 @@ function histValue(i, v) {
 // (not saved; the broker keeps the latest copy). The charts use the live
 // points where this browser has them and the hub's averages everywhere else,
 // so time the page was closed is filled in.
+var keepS = DAY;   // the value list keeps older history too, to name the last value
 var points = {}, hist = {}, histStep = 300, rows = null;  // slot start (s) -> [NV values]
 
 function prune() {
-    var cut = nowS() - DAY - histStep;
+    var cut = nowS() - keepS - histStep;
     for (var k in points) if (+k < cut) delete points[k];
     for (var h in hist) if (+h < cut) delete hist[h];
     for (var s in studyPoints) if (+s < cut) delete studyPoints[s];
@@ -622,9 +622,14 @@ function moistSummary(vals) {
 
 /* ---------- tiles ---------- */
 
+// The same tiles, their names linked to the 24 h lists: ids[i] = id in LISTS, or nothing
+function linked(items, ids) {
+    return items.map(function (t, i) { t = t.slice(); t[5] = ids[i]; return t; });
+}
+
 function tiles(items) {
     return items.map(function (t) {
-        return '<div class="' + (t[2] || (t[1] === 'N/A' ? 'na' : '')) + '"><div class="live-k">' + esc(t[0]) +
+        return '<div class="' + (t[2] || (t[1] === 'N/A' ? 'na' : '')) + '"><div class="live-k">' + (t[5] ? listLink(t[5], t[0]) : esc(t[0])) +
             '</div><div class="live-v">' + esc(t[1]) + '</div>' +
             (t[3] !== undefined ? '<div class="live-lvl">' + esc(t[3]) + '</div>' : '') +
             (t[4] !== undefined ? '<div class="live-lvl live-note">' + esc(t[4]) + '</div>' : '') + '</div>';
@@ -644,10 +649,10 @@ function plantTiles(moisture) {
 }
 
 function renderEnv() {
-    document.getElementById('env').innerHTML = tiles(SERIES.slice(0, 4).map(function (s, i) {
+    document.getElementById('env').innerHTML = tiles(linked(SERIES.slice(0, 4).map(function (s, i) {
         var v = latest[i], lv = level(i, v);
         return [s.name, fmtVal(i, v), lv ? 'lvl-' + lv[0] : 'na', lv ? lv[1] : 'not available'];
-    }));
+    }), ['bedroom/temperature', 'bedroom/humidity', 'bedroom/pressure', 'bedroom/co2']));
 }
 
 var lastState = {};
@@ -666,8 +671,10 @@ function applyLiving(force) {
     var rows = [];
     var lx = latest[4], lt = lx === null ? null : rate(LIGHT_LEVELS, lx);
     rows.push(['Light', lx === null ? 'N/A' : fmtVal(4, lx), lt ? 'lvl-' + lt[2] : 'na', lt ? lt[1] : 'not available']);
-    document.getElementById('living').innerHTML = tiles(rows.concat(plantTiles(lr && lr.online ? lr.moisture : null),
-                                                             [gasTile(lr), signalTile(lr ? lr.rssi : null, wifi)]));
+    var pt = plantTiles(lr && lr.online ? lr.moisture : null);
+    document.getElementById('living').innerHTML = tiles(linked(rows, ['living/light'])
+        .concat(linked(pt, pt.map(function (t, k) { return 'living/soil-' + (k + 1); })),
+                [gasTile(lr), signalTile(lr ? lr.rssi : null, wifi)]));
     var galarm = !!(lr && lr.online && lr.gas_alarm === true);
     var gal = document.getElementById('living-alarm'), lcard = document.getElementById('living-card');
     if (gal) { gal.textContent = galarm ? 'GAS ALARM' : ''; gal.hidden = !galarm; }
@@ -689,7 +696,7 @@ function applyStudy(force) {
     if (!force && key === studyKey) return false;
     studyKey = key; studySel = sel;
     var el = document.getElementById('study');
-    if (el) el.innerHTML = tiles(t);
+    if (el) el.innerHTML = tiles(linked(t, ['study/temperature', 'study/humidity', 'study/pressure']));
     setBadge('badge-study', sel.online);
     renderMesh();
     return true;
@@ -768,8 +775,8 @@ function renderRover() {
     var rp = document.getElementById('rover'), groups = roverGroups(rover), key = JSON.stringify(groups);
     if (rp && key !== roverKey) {
         roverKey = key;
-        rp.innerHTML = groups.map(function (g) {
-            return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(g[1]) + '</div></section>';
+        rp.innerHTML = groups.map(function (g, gi) {
+            return '<section class="live-card"><h3>' + esc(g[0]) + '</h3><div class="live-grid">' + tiles(gi ? g[1] : linked(g[1], ['rover/flight-controller', 'rover/sensor-health'])) + '</div></section>';
         }).join('');
     }
     renderMesh();
@@ -802,7 +809,7 @@ function splitHealth(mask) {
 
 // The flight controller's (Cortex-M7, ArduPilot) state from the node's 'M7 online'
 // and 'M7 data age' values. The only place that decides it: the Drone/Rover tab's
-// tile and the Hub tab's topology both use it, so they cannot disagree.
+// tile and the Dashboard tab's topology both use it, so they cannot disagree.
 // -> { state: 'running' | 'down' (node up, M7 silent) | 'unknown' (node offline),
 //      running, word (tile value), status (topology word), detail (tile line), data (age of its data) }
 function m7Status(n) {
@@ -1074,7 +1081,7 @@ function renderRoverCharts() {
         statusStrip('health', 'Healthy', 'Unhealthy') + '</section>';
 }
 
-/* ---------- Hub tab: mesh topology of the home network ---------- */
+/* ---------- Dashboard tab: mesh topology of the home network ---------- */
 
 // The rooms of the house. A node goes into a room by its 'room' id in MESH_NODES
 // (plus a position in both meshLayout()s); a room without nodes is drawn empty
@@ -1092,7 +1099,7 @@ function roomName(id) {
     return r ? r.name : 'Internet';   // room null = outside the house
 }
 
-// The nodes as the Hub tab draws them (constant text only; values come from meshModel)
+// The nodes as the Dashboard tab draws them (constant text only; values come from meshModel)
 var MESH_NODES = [
     { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'bedroom', icon: '📶' },
     { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil + MQ-2 gas sensors', room: 'living', icon: '🌿' },
@@ -1210,7 +1217,8 @@ function meshModel(o) {
     var fc = m7Status(rv);
     var rows = {
         hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
-              ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)]],
+              ['Pressure', fmtVal(2, env[2])], ['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)],
+              ['Uptime', ranged(h.uptime_s, 0, 1e10) === null ? 'N/A' : duration(h.uptime_s)]],
         living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], [viaWifi ? 'Wi-Fi signal' : 'BLE signal', dBm(livOn ? bleRssi : null)]]),
         study: [['Temperature', sm[0][1]], ['Humidity', sm[1][1]], ['Pressure', sm[2][1]], ['Wi-Fi signal', dBm(st ? st.rssi : null)], ['Uptime', studyUptime(st)]],
         rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
@@ -1220,7 +1228,7 @@ function meshModel(o) {
                  ['Last state', age === null ? 'none yet' : age < 2 ? 'just now' : age < 120 ? Math.round(age) + ' s ago' : duration(age) + ' ago']]
     };
     var online = { hub: hubOn, living: livOn, study: !!st, rover: roverOn, m7: fc.running, broker: brokerOn };
-    var out = { nodes: {}, links: {} };
+    var out = { nodes: {}, links: {}, dash: dashModel(o, { hub: hubOn, living: livOn, study: st, rover: roverOn, tiles: roverGroups(rv), viaWifi: viaWifi }) };
     MESH_NODES.forEach(function (n) {
         var on = online[n.id];
         var word = n.id === 'broker' ? (on ? 'connected' : 'not connected') : n.id === 'm7' ? fc.status : on ? 'online' : 'offline';
@@ -1243,6 +1251,58 @@ function meshModel(o) {
         if (l.id === 'hub-living' && viaWifi || l.id === 'living-broker' && !viaWifi) out.links[l.id].hidden = true;
     });
     return out;
+}
+
+/* ---------- Dashboard tab: one column per node ---------- */
+
+// The columns from the page's current data (no DOM). o: like meshModel(); on: what it found out about the nodes.
+// -> [{ id, tab, icon, name, hw, online, rows: [{ k, v, lvl, word, list }] }]
+function dashModel(o, on) {
+    var env = o.env || blank(), h = o.hub || {}, lr = o.lr || null, st = on.study;
+    function row(k, v, lv, list) { return { k: k, v: v, lvl: v !== 'N/A' && lv ? lv[0] : null, word: v !== 'N/A' && lv ? lv[1] : '', list: list || null }; }
+    function room(k, i, v, list) { return row(k, fmtVal(i, v), level(i, v), list); }
+    function tile(t, k, list) { return row(k || t[0], t[1], /^lvl-/.test(t[2]) ? [t[2].slice(4), t[3] && t[3].length < 14 ? t[3] : ''] : null, list); }
+    function up(v) { v = ranged(v, 0, 1e10); return row('Uptime', v === null ? 'N/A' : duration(v)); }
+    var hubEnv = on.hub ? env : blank(), t = {};
+    on.tiles.forEach(function (g) { g[1].forEach(function (x) { t[x[0]] = x; }); });
+    var plants = env.slice(NB).map(function (v) { return on.living ? v : null; }), living = [room('Light', 4, on.living ? env[4] : null, 'living/light')];
+    plants.forEach(function (v, k) { if (v !== null) living.push(row(PLANTS[k].name, fixed(v, 0) + ' %', plantLevel(k, v), 'living/soil-' + (k + 1))); });
+    if (living.length === 1) living.push(row('Soil moisture', 'N/A'));
+    return [
+        { id: 'hub', tab: 'bedroom', icon: '🛏️', name: 'Bedroom', hw: 'Home hub · ESP32-C6', online: on.hub, rows: [
+            room('Temperature', 0, hubEnv[0], 'bedroom/temperature'), room('Humidity', 1, hubEnv[1], 'bedroom/humidity'),
+            room('Pressure', 2, hubEnv[2], 'bedroom/pressure'), room('CO₂', 3, hubEnv[3], 'bedroom/co2'),
+            tile(signalTile(on.hub ? h.rssi : null, true)), up(on.hub ? h.uptime_s : null)] },
+        { id: 'living', tab: 'living', icon: '🛋️', name: 'Living room', hw: 'Plant node · nRF54L15', online: on.living, rows:
+            living.concat([tile(gasTile(on.living ? lr : null)), tile(signalTile(on.living ? lr.rssi : null, on.viaWifi), on.viaWifi ? null : 'Bluetooth')]) },
+        { id: 'study', tab: 'study', icon: '📚', name: 'Study room', hw: 'Climate node · RX140', online: !!st, rows: [
+            room('Temperature', 0, st ? st.env[0] : null, 'study/temperature'), room('Humidity', 1, st ? st.env[1] : null, 'study/humidity'),
+            room('Pressure', 2, st ? st.env[2] : null, 'study/pressure'), tile(signalTile(st ? st.rssi : null, true)),
+            row('Uptime', studyUptime(st))] },
+        { id: 'rover', tab: 'rover', icon: '🚁', name: 'Drone/Rover', hw: 'Linux + ArduPilot · i.MX 8M Plus', online: on.rover, rows: [
+            tile(t['Flight controller (M7)'], 'Flight controller', 'rover/flight-controller'), tile(t['Sensor health'], null, 'rover/sensor-health'),
+            tile(t['Battery voltage'], 'Battery'), tile(t['CPU temperature']), tile(t['Wi-Fi signal']), tile(t['Uptime'])] }
+    ];
+}
+
+var dashKey = '';
+function renderDash(cols) {
+    var el = document.getElementById('dash'), key = JSON.stringify(cols);
+    if (!el || key === dashKey) return;
+    dashKey = key;
+    // a list link that has the focus keeps it
+    var act = document.activeElement, focus = act && el.contains(act) ? act.getAttribute('href') : null;
+    el.innerHTML = cols.map(function (c) {
+        return '<section class="dash-col ' + (c.online ? 'on' : 'off') + '"><a class="dash-head" href="#' + c.tab + '"><span class="dash-icon" aria-hidden="true">' + c.icon +
+            '</span><span class="dash-title"><b>' + esc(c.name) + '</b><small>' + esc(c.hw) + '</small></span><span class="live-badge ' + (c.online ? 'on' : 'off') + '">' +
+            (c.online ? 'Online' : 'Offline') + '</span></a><dl>' + c.rows.map(function (r) {
+                return '<div class="dash-row' + (r.v === 'N/A' ? ' na' : r.lvl ? ' lvl-' + r.lvl : '') + '"><dt>' + (r.list ? listLink(r.list, r.k) : esc(r.k)) + '</dt><dd>' + esc(r.v) +
+                    (r.word ? '<small>' + esc(r.word) + '</small>' : '') + '</dd></div>';
+            }).join('') + '</dl></section>';
+    }).join('');
+    if (focus) Array.prototype.forEach.call(el.querySelectorAll('a'), function (a) { if (a.getAttribute('href') === focus) a.focus(); });
+    var on = cols.filter(function (c) { return c.online; }).length;
+    document.getElementById('dash-sum').textContent = on + ' of ' + cols.length + ' nodes online';
 }
 
 var mesh = null, brokerUp = false;   // mesh: { el, kind, key, open, pinned }
@@ -1323,6 +1383,7 @@ function renderMesh() {
     var m = currentMesh(), key = JSON.stringify(m);
     if (key === mesh.key) return;
     mesh.key = key;
+    renderDash(m.dash);
     var svg = mesh.el.querySelector('svg');
     MESH_NODES.forEach(function (n) {
         var g = svg.querySelector('[data-id="' + n.id + '"]'), d = m.nodes[n.id];
@@ -1433,14 +1494,14 @@ function initMesh() {
     document.addEventListener('pointerdown', function (ev) {
         if (mesh.open && !nodeOf(ev.target) && !pop.contains(ev.target)) closeMesh();
     });
-    // also runs when the Hub tab is shown: redraw so the link labels are measured
+    // also runs when the Dashboard tab is shown: redraw so the link labels are measured
     function resized() { closeMesh(); mesh.key = ''; renderMesh(); }
     if (window.ResizeObserver) new ResizeObserver(resized).observe(el);
     else window.addEventListener('resize', resized);
     renderMesh();
 }
 
-var TABS = ['bedroom', 'living', 'study', 'rover', 'hub'];
+var TABS = ['dashboard', 'bedroom', 'living', 'study', 'rover'];   // the first one is the start page
 
 function showTab(name) {
     TABS.forEach(function (k) {
@@ -1471,8 +1532,13 @@ function initTabs() {
             document.getElementById('tab-' + n).focus();
         });
     });
-    var h = location.hash.slice(1);
-    showTab(TABS.indexOf(h) >= 0 ? h : TABS[0]);
+    // also for the dashboard's links and the back button; unknown names (and #hub, a tab until 2026-12-24) = dashboard
+    function fromHash() {
+        var h = location.hash.slice(1);
+        showTab(TABS.indexOf(h) >= 0 ? h : TABS[0]);
+    }
+    window.addEventListener('hashchange', fromHash);
+    fromHash();
 }
 
 /* ---------- charts (plain SVG, one per room value; one for all plants) ---------- */
@@ -1505,7 +1571,7 @@ function buildCharts() {
     var html = defs.map(function (d) {
         var s = SERIES[d.i], i = d.id;
         return '<section class="live-card chart-card' + (s.multi ? ' chart-wide' : '') + '">' +
-            '<div class="chart-head"><h3>' + esc(s.name) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
+            '<div class="chart-head"><h3>' + (s.multi ? esc(s.name) : listLink((d.study ? 'study/' : i === '4' ? 'living/' : 'bedroom/') + LIST_KEYS[d.i], s.name)) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
             '<p class="chart-meta" id="meta' + i + '">&nbsp;</p>' +
             '<div class="chart' + (s.multi ? ' chart-multi' : '') + '" id="chart' + i + '" tabindex="0" role="img" aria-label="' + esc(s.name) + ', last 24 hours">' +
             '<svg aria-hidden="true"></svg><div class="chart-tip" hidden></div></div>' +
@@ -1838,10 +1904,11 @@ function showStatus() {
     if (applyLiving(false)) drawCharts();   // the Wi-Fi node went stale / came back
     if (applyStudy(false)) drawCharts();
     var wifiLiv = livingSel.src === 'wifi';
-    ['bedroom', 'living', 'hub'].forEach(function (k) {
+    ['bedroom', 'living'].forEach(function (k) {
         var p = document.getElementById('panel-' + k);
         if (p) p.classList.toggle('stale', stale && !(k === 'living' && wifiLiv));
     });
+    document.getElementById('hub-card').classList.toggle('stale', stale);
     renderRover();   // also redraws the topology, from the same rover state as the badge
     setBadge('badge-env', live && fresh.env);
     setBadge('badge-living', (wifiLiv || live) && fresh.living);
@@ -1857,6 +1924,170 @@ function showStatus() {
         dot.className = 'live-dot off';
         st.textContent = 'No update for ' + (age < 120 ? age + ' s' : duration(age));
     }
+}
+
+/* ---------- /live/values: the last 24 h of one sensor as a list ---------- */
+
+var LIST_KEYS = ['temperature', 'humidity', 'pressure', 'co2', 'light'];   // by index in SERIES
+var LIST_ROOMS = [{ id: 'bedroom', name: 'Bedroom' }, { id: 'living', name: 'Living room' }, { id: 'study', name: 'Study room' }, { id: 'rover', name: 'Drone/Rover' }];
+// id: the page's #hash; i: column of the stored rows; strip: key of the rover's status history
+var LISTS = [0, 1, 2, 3].map(function (i) { return { id: 'bedroom/' + LIST_KEYS[i], room: 'bedroom', name: SERIES[i].name, i: i }; })
+    .concat([{ id: 'living/light', room: 'living', name: 'Light', i: 4 }],
+        PLANTS.map(function (p, k) { return { id: 'living/soil-' + (k + 1), room: 'living', name: p.name, long: p.name + ' soil moisture', i: NB + k }; }),
+        [0, 1, 2].map(function (i) { return { id: 'study/' + LIST_KEYS[i], room: 'study', name: SERIES[i].name, i: i }; }),
+        [{ id: 'rover/flight-controller', room: 'rover', name: 'Flight controller', strip: 'm7', words: ['Not responding', 'Responding'] },
+         { id: 'rover/sensor-health', room: 'rover', name: 'Sensor health', strip: 'health', words: ['Unhealthy', 'Healthy'] }]);
+
+function listLink(id, name) {
+    return '<a class="list-link" href="/live/values/#' + id + '" title="' + esc(name) + ': all values of the last 24 hours">' + esc(name) + '</a>';
+}
+
+// All 5-minute slots of the last 24 h, newest first: { step, rows: [{ t: slot start, v: value or null }], last: newest value before that, or null }.
+// A slot's value is the node's own average; where it has none, the average of what this browser received live.
+function listRows(def, now) {
+    var step = 300, vals = {}, live = {}, i = def.i;
+    function put(t, v) { if (v !== null && v !== undefined) vals[Math.floor(t / step) * step] = v; }
+    if (def.strip) {
+        var rh = roverHist, str = (rh && rh[def.strip]) || '';
+        for (var j = 0; j < str.length; j++) if (str.charAt(j) !== '-') put(rh.end - (str.length - 1 - j) * rh.step, +str.charAt(j));
+    } else {
+        var study = def.room === 'study', slots = study ? studyHist.slots : hist, pts = study ? studyPoints : points;
+        for (var b in slots) put(+b, slots[b][i]);
+        for (var p in pts) {
+            if (pts[p][i] === null || pts[p][i] === undefined) continue;
+            var k = Math.floor(+p / step) * step;
+            (live[k] || (live[k] = [])).push(pts[p][i]);
+        }
+        for (var q in live) if (vals[q] === undefined) vals[q] = live[q].reduce(function (a, x) { return a + x; }, 0) / live[q].length;
+    }
+    var newest = Math.floor(now / step) * step, first = newest - DAY + step, out = [], last = null;
+    for (var t = newest; t >= first; t -= step) out.push({ t: t, v: vals[t] === undefined ? null : vals[t] });
+    for (var o in vals) if (+o < first && (!last || +o > last.t)) last = { t: +o, v: vals[o] };
+    return { step: step, rows: out, last: last };
+}
+
+// [text, level, word] of one list value
+function listValue(def, v) {
+    if (def.strip) return [def.words[v], v ? 'good' : 'poor', ''];
+    var lv = def.i >= NB ? plantLevel(def.i - NB, v) : level(def.i, v);
+    return [def.i >= NB ? fixed(v, 0) + ' %' : fmtVal(def.i, v), lv ? lv[0] : null, lv ? lv[1] : ''];
+}
+
+// Rows without a value in a row become one: [{ from, to (end), v }], newest first
+function listRuns(l) {
+    var out = [];
+    l.rows.forEach(function (r) {
+        var p = out[out.length - 1];
+        if (r.v === null && p && p.v === null) p.from = r.t;
+        else out.push({ from: r.t, to: r.t + l.step, v: r.v });
+    });
+    return out;
+}
+
+var listDef = null, listKey = '', listGot = false;
+var fmtLong = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+function renderList() {
+    var def = listDef, now = nowS(), l = listRows(def, now), key = JSON.stringify([def.id, l, listGot]);
+    if (key === listKey) return;
+    listKey = key;
+    function at(t) { return fmtHM.format(new Date(t * 1000)); }
+    function day(t) { return fmtLong.format(new Date(t * 1000)); }
+    var has = l.rows.filter(function (r) { return r.v !== null; }), today = day(now), yest = day(now - DAY), sum = [], html = [], prev = '', hours = [];
+    if (has.length && !def.strip) {
+        var lo = has[0], hi = has[0], tot = 0;
+        has.forEach(function (r) { if (r.v < lo.v) lo = r; if (r.v > hi.v) hi = r; tot += r.v; });
+        sum = [['Latest', has[0].v, at(has[0].t)], ['Lowest', lo.v, at(lo.t)], ['Highest', hi.v, at(hi.t)], ['Average', tot / has.length, has.length + ' values']]
+            .map(function (x) { var w = listValue(def, x[1]); return [x[0], w[0], '', x[2]]; });
+    } else if (has.length) {
+        var good = has.filter(function (r) { return r.v; }).length;
+        sum = [['Latest', def.words[has[0].v], '', at(has[0].t)], [def.words[1], fixed(good / has.length * 100, 0) + ' %', '', 'of ' + has.length + ' values']];
+    }
+    document.getElementById('list-sum').innerHTML = tiles(sum);
+    document.getElementById('list-sum').hidden = !sum.length;
+    listRuns(l).forEach(function (r) {
+        var d = day(r.v === null ? r.to - 1 : r.from), h = at(r.from).slice(0, 2), id = '';
+        if (d !== prev) {
+            html.push('<tr class="list-day"><th colspan="3" scope="colgroup">' + (d === today ? 'Today, ' : d === yest ? 'Yesterday, ' : '') + esc(d) + '</th></tr>');
+            prev = d;
+        }
+        if (r.v === null) {
+            html.push('<tr class="list-gap"><td>' + at(r.from) + '–' + at(Math.min(r.to, now)) + '</td><td colspan="2">no reading</td></tr>');
+            return;
+        }
+        var hk = d + h;
+        if (!hours.length || hours[hours.length - 1][0] !== hk) {
+            id = ' id="h' + hours.length + '"';
+            hours.push([hk, (d === today ? 'Today ' : 'Yesterday ') + h + ':00']);
+        }
+        var w = listValue(def, r.v);
+        html.push('<tr' + id + (w[1] ? ' class="lvl-' + w[1] + '"' : '') + '><td><time datetime="' + new Date(r.from * 1000).toISOString() + '">' + at(r.from) + '</time></td><td>' + esc(w[0]) + '</td><td>' + esc(w[2]) + '</td></tr>');
+    });
+    document.getElementById('list-body').innerHTML = has.length ? html.join('') : '';
+    document.getElementById('list-table').hidden = !has.length;
+    var jump = document.getElementById('list-jump'), old = jump.value;
+    jump.innerHTML = '<option value="">Latest</option>' + hours.map(function (x, n) { return '<option value="' + n + '">' + esc(x[1]) + '</option>'; }).join('');
+    jump.value = old; if (jump.selectedIndex < 0) jump.value = '';
+    document.getElementById('list-tools').hidden = !has.length;
+    document.getElementById('list-empty').textContent = has.length ? '' : !listGot ? 'Loading…' :
+        'No values in the last 24 hours.' + (l.last ? ' The last one was ' + listValue(def, l.last.v)[0] + ' on ' + day(l.last.t) + ' at ' + at(l.last.t) + '.' : ' This sensor has not reported any yet.');
+}
+
+function openList() {
+    var id = location.hash.slice(1), def = LISTS.filter(function (x) { return x.id === id; })[0] || LISTS[0];
+    var room = LIST_ROOMS.filter(function (x) { return x.id === def.room; })[0], title = (def.long || def.name) + ' · ' + room.name;
+    listDef = def;
+    document.title = title + ' · Barış Berk Zorba';
+    document.getElementById('list-title').textContent = title;
+    var back = document.getElementById('list-back');
+    back.href = '/live/#' + room.id; back.textContent = '← ' + room.name;
+    function chips(items) {
+        return items.map(function (x) { return '<a href="#' + x[0] + '"' + (x[2] ? ' aria-current="page"' : '') + '>' + esc(x[1]) + '</a>'; }).join('');
+    }
+    document.getElementById('list-rooms').innerHTML = chips(LIST_ROOMS.map(function (x) {
+        return [LISTS.filter(function (y) { return y.room === x.id; })[0].id, x.name, x === room];
+    }));
+    document.getElementById('list-sensors').innerHTML = chips(LISTS.filter(function (x) { return x.room === def.room; })
+        .map(function (x) { return [x.id, x.name, x === def]; }));
+    document.getElementById('list-jump').value = '';
+    renderList();
+}
+
+function startList() {
+    keepS = Infinity;
+    loadStore();
+    openList();
+    window.addEventListener('hashchange', function () { openList(); window.scrollTo(0, 0); });
+    document.getElementById('list-jump').addEventListener('change', function () {
+        var tr = this.value === '' ? document.getElementById('list-title') : document.getElementById('h' + this.value);
+        if (tr) tr.scrollIntoView({ block: 'start' });
+    });
+    var client, timer = null;
+    function soon() { if (!timer) timer = setTimeout(function () { timer = null; renderList(); }, 150); }
+    try { client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 30 }); }
+    catch (err) { warn('mqtt', err && err.message); listGot = true; renderList(); return; }
+    client.on('connect', function () {
+        client.subscribe([PREFIX + '/state', PREFIX + '/history/+', PREFIX + '/rover/history', PREFIX + '/study_room/state', PREFIX + '/study_room/history']);
+        // the retained messages come at once: what is missing after that does not exist
+        setTimeout(function () { listGot = true; renderList(); }, 4000);
+    });
+    client.on('error', function () { if (!listGot) document.getElementById('list-empty').textContent = 'Cannot reach the broker.'; });
+    client.on('message', function (topic, payload, packet) {
+        try {
+            if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
+            if (!payload.length) return;
+            var msg = JSON.parse(payload.toString()), kept = !!(packet && packet.retain);
+            if (topic === PREFIX + '/study_room/state') { var n = cleanStudy(msg); if (n) addStudyPoint(n, kept); }
+            else if (topic === PREFIX + '/study_room/history') setStudyHistory(msg);
+            else if (topic === PREFIX + '/rover/history') setRoverHistory(msg, true);
+            else if (topic === PREFIX + '/state') {
+                var st = cleanState(msg), ts = st ? stamp(st, kept) : null, lr = st && st.living_room;
+                if (ts !== null) addPoint(ts, envValues(st.env, lr && lr.online ? lr.lux : null, lr && lr.online ? lr.moisture : null));
+            } else { setHistory(msg); setRoverHistory(msg); }
+            soon();
+        } catch (err) { warn('message', err && err.message); }
+    });
+    setInterval(renderList, 30000);
 }
 
 /* ---------- start ---------- */
@@ -1979,10 +2210,12 @@ if (typeof module !== 'undefined' && module.exports) {
         plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, gasTile: gasTile, pickStudy: pickStudy, studyTiles: studyTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
-        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setStudyHistory: setStudyHistory, addStudyPoint: addStudyPoint, studyRows: studyRows,
+        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setStudyHistory: setStudyHistory, addStudyPoint: addStudyPoint, studyRows: studyRows, addPoint: addPoint, LISTS: LISTS, listRows: listRows, listRuns: listRuns, listValue: listValue, TABS: TABS,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
         MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel,
         m7Status: m7Status, healthTile: healthTile, EXPECTED_BENCH_FAILS: EXPECTED_BENCH_FAILS, ROOMS: ROOMS, roomName: roomName, meshRooms: meshRooms, roomText: roomText, meshWalls: meshWalls };
+} else if (document.getElementById('list-table')) {
+    startList();
 } else {
     start();
 }
