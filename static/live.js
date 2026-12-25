@@ -344,12 +344,19 @@ function pickBath(o) {
 /* ---------- the study room node (BeagleBone Black with its own Linux, publishes directly to the broker) ---------- */
 
 // <prefix>/study_room/state: {"node","fw","uptime_s","ts","period_s","sys":{"slot":"A"|"B","cpu_pct","mem_pct","data_pct","net_mbit"}}
-// (cpu_pct: average since the last report; slot: which of the two installed systems runs)
+// (cpu_pct: average since the last report; slot: which of the two installed systems runs), plus what it notices about the smart
+// home in the last 24 h ("net":{"broker_ms","out_min","win_min"},"up":{"hub","living_room","bathroom"} in %,"sec":{"blocked"},
+// "upd":{"ok","back"}); win_min: how many of the 1440 minutes it has seen
 function cleanStudy(m) {
     if (!isObj(m)) return null;
     var y = isObj(m.sys) ? m.sys : {}, out = { fw: text(m.fw, 16), uptime_s: ranged(m.uptime_s, 0, 1e10), ts: ranged(m.ts, 1.6e9, 4e9),
         period_s: ranged(m.period_s, 20, 3600), slot: y.slot === 'A' || y.slot === 'B' ? y.slot : null,
-        cpu_pct: ranged(y.cpu_pct, 0, 100), mem_pct: ranged(y.mem_pct, 0, 100), data_pct: ranged(y.data_pct, 0, 100), net_mbit: ranged(y.net_mbit, 1, 1000) };
+        cpu_pct: ranged(y.cpu_pct, 0, 100), mem_pct: ranged(y.mem_pct, 0, 100), data_pct: ranged(y.data_pct, 0, 100), net_mbit: ranged(y.net_mbit, 1, 1000),
+        boot_s: ranged(y.boot_s, 1, 3600) };
+    var net = isObj(m.net) ? m.net : {}, up = isObj(m.up) ? m.up : {}, sec = isObj(m.sec) ? m.sec : {}, upd = isObj(m.upd) ? m.upd : {};
+    out.broker_ms = ranged(net.broker_ms, 0, 600000); out.out_min = ranged(net.out_min, 0, 1440); out.win_min = ranged(net.win_min, 0, 1440);
+    out.up_hub = ranged(up.hub, 0, 100); out.up_living = ranged(up.living_room, 0, 100); out.up_bath = ranged(up.bathroom, 0, 100);
+    out.blocked = ranged(sec.blocked, 0, 1e9); out.upd_ok = ranged(upd.ok, 0, 1e6); out.upd_back = ranged(upd.back, 0, 1e6);
     ['cpu_pct', 'mem_pct', 'data_pct', 'net_mbit'].forEach(function (k) {
         if (y[k] !== undefined && y[k] !== null && out[k] === null) warn('study_room/state.' + k, y[k]);
     });
@@ -366,7 +373,26 @@ function studyTiles(sel) {
     }
     return [t('System', on && sel.fw ? sel.fw : null, on && sel.slot ? 'from slot ' + sel.slot : ''), pct('CPU load', on ? sel.cpu_pct : null, 90),
         pct('Memory in use', on ? sel.mem_pct : null, 85), pct('Data partition', on ? sel.data_pct : null, 85),
-        t('Ethernet', on && sel.net_mbit !== null ? sel.net_mbit + ' Mbit/s' : null), t('Uptime', on && sel.uptime_s !== null ? bathUptime(sel) : null)];
+        t('Ethernet', on && sel.net_mbit !== null ? sel.net_mbit + ' Mbit/s' : null), t('Uptime', on && sel.uptime_s !== null ? bathUptime(sel) : null,
+            on && num(sel.boot_s) !== null ? 'started in ' + fixed(sel.boot_s, 0) + ' s' : '')];
+}
+
+// What the study room node noticed about the other nodes and the internet connection in the last 24 h: [[name, value, class, word]]
+function watchTiles(sel) {
+    var on = !!(sel && sel.online);
+    function get(k) { return on ? num(sel[k]) : null; }
+    function t(name, v, cls, word) { return v === null ? [name, 'N/A', 'na', 'not available'] : [name, v, cls, word]; }
+    function up(name, k) {
+        var v = get(k);
+        return t(name, v === null ? null : (v === 100 ? '100' : fixed(v, 1)) + ' %', v >= 99 ? 'lvl-good' : v >= 90 ? 'lvl-fair' : 'lvl-poor', 'of the time online');
+    }
+    var o = get('out_min'), w = get('win_min'), ms = get('broker_ms'), b = get('blocked'), g = get('upd_ok'), r = get('upd_back');
+    return [up('Bedroom hub', 'up_hub'), up('Living room node', 'up_living'), up('Bathroom node', 'up_bath'),
+        t('Internet connection', o === null || !w ? null : o ? duration(o * 60) : 'No outage', o ? 'lvl-fair' : 'lvl-good', o ? 'without connection' : 'all the time'),
+        t('Answer of the MQTT broker', ms === null ? null : ms < 10000 ? fixed(ms, 0) + ' ms' : fixed(ms / 1000, 0) + ' s', ms < 1000 ? 'lvl-good' : 'lvl-fair', ms < 1000 ? 'Normal' : 'Slow'),
+        t('Blocked access attempts', b === null ? null : fixed(b, 0), '', 'by the firewall'),
+        t('System updates', g === null || r === null ? null : fixed(g, 0) + ' installed', '', r === null ? '' : fixed(r, 0) + ' taken back'),
+        t('Watching since', w === null ? null : w >= 1439 ? '24 h' : duration(w * 60), '', w >= 1439 ? 'or longer' : 'the values cover this time')];
 }
 
 function gasValue(v) { return ranged(v, 0.1, 10000); }
@@ -1180,13 +1206,15 @@ var nodeStudy = null, studyStatus = null, studySel = { online: false, age_s: nul
 // Study room card: online and offline by the same rules as the bathroom node
 function applyStudy(force) {
     var sel = pickBath({ node: nodeStudy, status: studyStatus, nowS: nowS(), nowMs: Date.now() });
-    var t = studyTiles(sel), key = JSON.stringify([sel.online, nodeStudy && nodeStudy.rx, t]);
+    var t = studyTiles(sel), w = watchTiles(sel), key = JSON.stringify([sel.online, nodeStudy && nodeStudy.rx, t, w]);
     var age = document.getElementById('study-age');
     if (age) age.textContent = sel.age_s === null ? '' : 'updated ' + agoText(sel.age_s);
     if (!force && key === studyKey) return;
     studyKey = key; studySel = sel;
     var el = document.getElementById('study');
     if (el) el.innerHTML = tiles(t);
+    el = document.getElementById('study-watch');
+    if (el) el.innerHTML = tiles(w);
     setBadge('badge-study', sel.online);
     renderMesh();
 }
@@ -2353,7 +2381,7 @@ function start() {
 // In a browser: run. Under Node (tests/live.test.js): export the pure functions.
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, ROW_GAS: ROW_GAS, gasSeen: gasSeen, gasReady: gasReady, gasStats: gasStats, gasIndex: gasIndex, vocTile: vocTile, GAP: GAP, moist: moist, plantLevel: plantLevel,
-        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, studyTiles: studyTiles, cleanBath: cleanBath, gasTile: gasTile, pickBath: pickBath, bathTiles: bathTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
+        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, studyTiles: studyTiles, watchTiles: watchTiles, cleanBath: cleanBath, gasTile: gasTile, pickBath: pickBath, bathTiles: bathTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setBathHistory: setBathHistory, addBathPoint: addBathPoint, bathRows: bathRows, addPoint: addPoint, LISTS: LISTS, listRows: listRows, listRuns: listRuns, listValue: listValue, TABS: TABS,

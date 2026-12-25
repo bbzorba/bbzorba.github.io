@@ -93,6 +93,11 @@
             <div class="live-grid live-grid-4" id="study"></div>
             <p class="muted room-note">Study room node (BeagleBone Black): a small hardened Linux that I build with Yocto. It has two copies of the system; an update over Ethernet is signed, goes into the unused copy, and the board returns to the old one by itself if the new one does not work.</p>
         </section>
+        <section class="live-card">
+            <h3>🔎 Smart home, last 24 hours</h3>
+            <div class="live-grid live-grid-4" id="study-watch"></div>
+            <p class="muted room-note">The study room node also watches the others: it listens to their reports and notes every minute who is online. It is wired, so when it loses the MQTT broker, the internet connection or the broker was down, not the Wi-Fi. Such minutes do not count against the other nodes.</p>
+        </section>
     </div>
 
     <div id="panel-rover" role="tabpanel" aria-labelledby="tab-rover" hidden>

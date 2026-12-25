@@ -265,10 +265,12 @@ Ethernet. It has no sensors yet, so the tab shows the state of the system and no
 
 - `<prefix>/study_room/status`: retained `online` / `offline` (last will).
 - `<prefix>/study_room/state`: retained JSON every `period_s` seconds:
-  `{"node":"study_room","fw":"0.1.0","uptime_s":4000,"ts":1798200000,"period_s":60,"sys":{"slot":"A","cpu_pct":4,"mem_pct":11,"data_pct":2,"net_mbit":100}}`
+  `{"node":"study_room","fw":"0.2.0","uptime_s":4000,"ts":1798200000,"period_s":60,"sys":{"slot":"A","cpu_pct":4,"mem_pct":11,"data_pct":2,"net_mbit":100,"boot_s":24},`
+  `"net":{"broker_ms":84,"out_min":0,"win_min":1440},"up":{"hub":100,"living_room":98.6,"bathroom":99.9},"sec":{"blocked":7},"upd":{"ok":3,"back":1}}`
+  (`net`, `up`, `sec`: last 24 h; `win_min`: minutes it has seen; `up` in % of the minutes in which the broker was reachable; `null` = unknown)
 
 `cleanStudy()` validates it, `pickBath()` decides online/offline by the same rules as for the bathroom node, `studyTiles()` builds the
-tiles for the tab, the dashboard and the topology.
+tiles for the tab, the dashboard and the topology, `watchTiles()` the card "Smart home, last 24 hours".
 
 ## 4. Contact form
 

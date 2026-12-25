@@ -925,6 +925,7 @@ function bbb(over, sys) {
 test('study room node: fields validated, tiles, N/A while offline', function () {
     assert.deepStrictEqual(L.studyTiles(bbb()), [['System', '0.1.0', '', 'from slot B'], ['CPU load', '3 %', 'lvl-good', 'Normal'], ['Memory in use', '12 %', 'lvl-good', 'Normal'],
         ['Data partition', '95 %', 'lvl-fair', 'High'], ['Ethernet', '100 Mbit/s', '', ''], ['Uptime', '1 h 0 min', '', '']]);
+    assert.strictEqual(L.studyTiles(bbb({}, { boot_s: 24 }))[5][3], 'started in 24 s');
     quiet(function () {
         var d = L.cleanStudy({ fw: 5, uptime_s: 'x', evil: '<script>', sys: { slot: '<b>', cpu_pct: 101, mem_pct: -1, data_pct: '7', net_mbit: 1e9 } });
         assert.ok(d.slot === null && d.cpu_pct === null && d.mem_pct === null && d.data_pct === null && d.net_mbit === null && !('evil' in d));
@@ -934,6 +935,19 @@ test('study room node: fields validated, tiles, N/A while offline', function () 
     L.studyTiles(L.pickBath({ node: null })).forEach(function (t) { assert.strictEqual(t[2], 'na'); });
     // the RX140 published on this topic before it moved to the bathroom: such a message shows no climate values
     assert.strictEqual(L.cleanStudy(BATH).cpu_pct, null);
+});
+
+test('study room node: what it noticed about the smart home', function () {
+    var more = { net: { broker_ms: 84, out_min: 0, win_min: 1440 }, up: { hub: 100, living_room: 98.6, bathroom: 42 }, sec: { blocked: 7 }, upd: { ok: 3, back: 1 } };
+    assert.deepStrictEqual(L.watchTiles(bbb(more)), [['Bedroom hub', '100 %', 'lvl-good', 'of the time online'], ['Living room node', '98.6 %', 'lvl-fair', 'of the time online'],
+        ['Bathroom node', '42.0 %', 'lvl-poor', 'of the time online'], ['Internet connection', 'No outage', 'lvl-good', 'all the time'], ['Answer of the MQTT broker', '84 ms', 'lvl-good', 'Normal'],
+        ['Blocked access attempts', '7', '', 'by the firewall'], ['System updates', '3 installed', '', '1 taken back'], ['Watching since', '24 h', '', 'or longer']]);
+    var t = L.watchTiles(bbb({ net: { broker_ms: 12000, out_min: 75, win_min: 90 }, up: { hub: null } }));
+    assert.deepStrictEqual([t[0][1], t[3][1], t[4][1], t[7][1]], ['N/A', '1 h 15 min', '12 s', '1 h 30 min']);
+    // an older system without these fields, offline, nothing, nonsense: N/A everywhere
+    [bbb(), Object.assign({}, bbb(more), { online: false }), null, undefined, bbb({ net: 'x', up: [1], sec: { blocked: -1 }, upd: { ok: '<b>' } })].forEach(function (x) {
+        L.watchTiles(x).forEach(function (y) { assert.strictEqual(y[1], 'N/A', y[0]); });
+    });
 });
 
 test('meshModel: study room node, its direct MQTT link and its column; both layouts', function () {
