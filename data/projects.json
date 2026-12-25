@@ -24,11 +24,11 @@
       "icon": "🪁",
       "blurb": "Real-time applications on Zephyr, across vendors.",
       "projects": [
-        {"repo": "ESP32C6-Zephyr-IoT-Projects", "title": "Home Hub on ESP32-C6", "summary": "Always-on Wi-Fi sensor hub: HTTP dashboard, LAN device discovery, BME688 environment sensing, client nodes and MQTT publishing to the Live Lab page."},
-        {"repo": "nRF54L15-Zephyr-BLE-Projects", "title": "Bluetooth LE on nRF54L15", "summary": "Bluetooth Low Energy projects with Zephyr on Nordic's nRF54L15 development kit."},
+        {"repo": "ESP32C6-Zephyr-IoT-Projects", "title": "Home Hub on ESP32-C6", "summary": "Always-on hub of my smart home: Bluetooth link to the plant node, CO₂ and air quality (SCD40, BME688), web dashboard, updates for the plant node and MQTT publishing to the Live Lab page."},
+        {"repo": "nRF54L15-Zephyr-BLE-Projects", "title": "Bluetooth LE on nRF54L15", "summary": "Bluetooth Low Energy projects with Zephyr on Nordic's nRF54L15 development kit, including the plant node of my smart home (light and soil moisture)."},
         {"repo": "STM32C5-NUCLEO-Zephyr-RT-Projects", "title": "Real-time projects on STM32C5", "summary": "Zephyr real-time applications on ST's new Cortex-M33 STM32C5 NUCLEO board."},
         {"repo": "STM32F4-DISCO-Zephyr-Projects", "title": "Zephyr on STM32F4 Discovery", "summary": "Drivers and applications for the STM32F4 Discovery board under Zephyr."},
-        {"repo": "Renesas-RX140-Zephyr-LP-Applications", "title": "Low-power apps on Renesas RX140", "summary": "Low-power Zephyr applications for the Renesas RX140."}
+        {"repo": "Renesas-RX140-Zephyr-LP-Applications", "title": "Low-power apps on Renesas RX140", "summary": "Low-power Zephyr applications for the Renesas RX140, including the bathroom node of my smart home: sleeps between its reports and gets signed updates over Wi-Fi."}
       ]
     },
     {
@@ -36,7 +36,6 @@
       "icon": "🐧",
       "blurb": "BSPs, kernels, Yocto and PetaLinux builds, boot flows and Linux sensor applications.",
       "projects": [
-        {"repo": "FRDM-iMX8MPlus-Yocto", "title": "FRDM i.MX 8M Plus Yocto", "summary": "Custom Yocto layer and image for NXP's FRDM i.MX 8M Plus, Cortex-M7 boot, flashing scripts and the client node that reports to the Home Hub."},
         {"repo": "BeagleBoneBlack-Yocto", "title": "BeagleBone Black Linux", "summary": "Hardened Yocto Linux with signed A/B updates over Ethernet, the study room node of the smart home, LED and CAN examples, and a classic build with U-Boot, BusyBox and Buildroot."},
         {"repo": "PetaLinux-Projects", "title": "PetaLinux on Zynq", "summary": "PetaLinux builds and hardware designs for AMD/Xilinx Zynq platforms."},
         {"repo": "RaspberryPi-Sensor-Applications", "title": "Raspberry Pi sensor applications", "summary": "C++ sensor applications for the Raspberry Pi."}
