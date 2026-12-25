@@ -72,20 +72,25 @@ test('plantTiles: one tile per entry sent, N/A for missing, named, rated by own 
     assert.deepStrictEqual(L.plantTiles([45])[0].slice(1, 3), ['45 %', 'lvl-poor'], 'snake plant at 45 % is too wet');
 });
 
-test('envValues: 5 room values + 6 plants', function () {
+test('envValues: 5 room values + 6 plants + gas', function () {
     var v = L.envValues({ temp_c: 21, humidity: 45, pressure_hpa: 950, co2_ppm: 600 }, 120, [22, -1, 50]);
     assert.strictEqual(v.length, L.NV);
-    assert.deepStrictEqual(v, [21, 45, 950, 600, 120, 22, null, 50, null, null, null]);
-    assert.deepStrictEqual(L.envValues({}, null, null).slice(L.NB), [null, null, null, null, null, null]);
+    assert.deepStrictEqual(v, [21, 45, 950, 600, 120, 22, null, 50, null, null, null, null]);
+    assert.strictEqual(L.envValues({ temp_c: 21, gas_kohm: 59.4 }, null, null)[L.ROW_GAS], 59.4);
+    assert.strictEqual(L.envValues({ ok: false, gas_kohm: 59.4 }, null, null)[L.ROW_GAS], null, 'no sensor, no gas');
+    assert.strictEqual(L.envValues({ temp_c: 21, gas_kohm: 'x' }, null, null)[L.ROW_GAS], null);
+    assert.deepStrictEqual(L.envValues({}, null, null).slice(L.NB), [null, null, null, null, null, null, null]);
 });
 
 test('storage: v1 rows migrate with soil -> plant 1, v2 rows load as is', function () {
     var p = L.storedPoints({ v: 1, p: [[1700000000, 21, 45, 950, 600, 120, 18], [1700000060, 21, 45, 950, 600, 120, null], [1700000120, 21]] });
-    assert.deepStrictEqual(p[1700000000], [21, 45, 950, 600, 120, 18, null, null, null, null, null]);
+    assert.deepStrictEqual(p[1700000000], [21, 45, 950, 600, 120, 18, null, null, null, null, null, null]);
     assert.strictEqual(p[1700000060][5], null);
     assert.strictEqual(p[1700000120].length, L.NV);
     var q = L.storedPoints({ v: 2, p: [[1700000000, 21, 45, 950, 600, 120, 18, 40, 255, -1, 50, 60]] });
-    assert.deepStrictEqual(q[1700000000], [21, 45, 950, 600, 120, 18, 40, null, null, 50, 60]);
+    assert.deepStrictEqual(q[1700000000], [21, 45, 950, 600, 120, 18, 40, null, null, 50, 60, null]);
+    q = L.storedPoints({ v: 2, p: [[1700000000, 21, 45, 950, 600, 120, 18, 40, 255, -1, 50, 60, 59.4]] });
+    assert.strictEqual(q[1700000000][L.ROW_GAS], 59.4);
     assert.deepStrictEqual(L.storedPoints({ v: 3, p: [[1, 2]] }), {});
     assert.deepStrictEqual(L.storedPoints(null), {});
     assert.deepStrictEqual(L.storedPoints({ v: 2, p: [null, 'x', [null, 1]] }), {});
@@ -95,7 +100,7 @@ test('history: missing plant keys are fine; soil / soil1..6 / moisture[[..]] acc
     var end = 1700003000;
     var h = L.parseHistory({ step: 300, end: end, temp_c: [20, 21] });
     assert.ok(h);
-    assert.deepStrictEqual(h.slots[end].slice(L.NB), [null, null, null, null, null, null]);
+    assert.deepStrictEqual(h.slots[end].slice(L.NB), [null, null, null, null, null, null, null]);
     h = quiet(function () { return L.parseHistory({ step: 300, end: end, soil: [10, 20] }); });
     assert.strictEqual(h.slots[end][L.NB], 20);
     assert.strictEqual(h.slots[end - 300][L.NB], 10);
@@ -834,8 +839,8 @@ test('dashboard: first tab, one column per node, offline = N/A, every link leads
 
 test('24 h lists: every sensor of every node gets exactly its own values', function () {
     var skew = 0, now = 1797900123, end = Math.floor(now / 300) * 300, N = 288;
-    var at = function (i, k) { return i === 0 ? 20 + k % 5 : i === 1 ? 40 + k % 9 : i === 2 ? 950 + k % 7 : i === 3 ? 600 + k : i === 4 ? 100 + k : (i * 7 + k) % 100; };
-    var keys = ['temp_c', 'humidity', 'pressure_hpa', 'co2_ppm', 'lux', 'soil1', 'soil2', 'soil3', 'soil4', 'soil5', 'soil6'];
+    var at = function (i, k) { return i === 0 ? 20 + k % 5 : i === 1 ? 40 + k % 9 : i === 2 ? 950 + k % 7 : i === 3 ? 600 + k : i === 4 ? 100 + k : i === L.ROW_GAS ? 60 + k % 4 : (i * 7 + k) % 100; };
+    var keys = ['temp_c', 'humidity', 'pressure_hpa', 'co2_ppm', 'lux', 'soil1', 'soil2', 'soil3', 'soil4', 'soil5', 'soil6', 'gas_kohm'];
     var realNow = Date.now; Date.now = function () { return now * 1000; };
     try {
         L.setSkew(skew);
@@ -845,7 +850,7 @@ test('24 h lists: every sensor of every node gets exactly its own values', funct
         L.setStudyHistory(sh);
         var m7 = new Array(N + 1).join('1').split(''), he = m7.slice(); m7[100] = he[100] = '-'; m7[50] = '0'; he[60] = '0';
         L.setRoverHistory({ step: 300, end: end, m7: m7.join(''), health: he.join('') }, true);
-        assert.strictEqual(L.LISTS.length, 4 + 1 + 6 + 4 + 2);
+        assert.strictEqual(L.LISTS.length, 5 + 1 + 6 + 4 + 2);
         L.LISTS.forEach(function (d) {
             var l = L.listRows(d, now);
             assert.strictEqual(l.rows.length, 288, d.id);
@@ -858,6 +863,12 @@ test('24 h lists: every sensor of every node gets exactly its own values', funct
             assert.strictEqual(L.listRuns(l).length, 288, d.id + ': one gap row');
             assert.ok(/^(\d+(\.\d)? (°C|%|hPa|ppm|lx|kΩ)|Responding|Healthy)$/.test(L.listValue(d, l.rows[0].v)[0]), d.id + ' ' + L.listValue(d, l.rows[0].v)[0]);
         });
+        // each room's air quality is rated against its own usual value (bedroom 60..63, study room 150..153 kOhm)
+        assert.ok(L.gasSeen('bedroom') && L.gasSeen('study'));
+        assert.strictEqual(L.vocTile(true, 61, 'bedroom')[3], 'As usual');
+        assert.strictEqual(L.vocTile(true, 61, 'study')[3], 'Much worse');
+        assert.strictEqual(L.vocTile(true, 40, 'bedroom')[3], 'Worse');
+        assert.strictEqual(L.vocTile(true, null, 'bedroom')[3], 'not available');
         // a day and an hour later: 23 h of it are left as nothing, the last value is still named
         var late = L.listRows(L.LISTS[0], now + 90000);
         assert.ok(late.rows.every(function (x) { return x.v === null; })); assert.strictEqual(late.last.t, end);

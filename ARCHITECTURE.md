@@ -236,11 +236,12 @@ averages in its own flash and publishes all of them, retained, on `<prefix>/stud
 `addStudyPoint()` adds the live reports in between. The charts stay while the node is offline or unplugged; a power
 cut loses at most the running 5 minutes.
 
-Air quality (VOC) = resistance of the BME680's gas sensor (`gas_kohm`, lower = more vapours). No absolute scale, so
+Air quality (VOC) = resistance of the room's gas sensor (`gas_kohm`, lower = more vapours): bedroom BME688 (hub 1.6.0+,
+`env.gas_kohm` + `history/gas_kohm`, last value `ROW_GAS` of each stored row, list `#bedroom/voc`), study room BME680. Each room is rated on its own. No absolute scale, so
 `gasTrend()` rates it against the median of the last 24 h (`gasUsual()`, at least 6 h of values, before that "Learning"):
 below 0.5 "Much worse", below 0.75 "Worse", up to 1.33 "As usual", above "Better". Tile, chart (own column, `STUDY_COLS`),
-list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since firmware 2.3.7 there is
-none: the gas measurement is off, the sensor cannot run its heater (see the node's README).
+list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since study room firmware 2.3.7 there is
+none in the study room: the gas measurement is off, the sensor cannot run its heater (see the node's README).
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
