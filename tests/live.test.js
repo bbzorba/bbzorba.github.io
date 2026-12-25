@@ -680,9 +680,9 @@ function tileOf(tiles, name) { return tiles.filter(function (t) { return t[0] ==
 
 test('cleanStudy: good payload, unknown fields dropped, 0 rssi = unknown, failed sensor = no values', function () {
     assert.deepStrictEqual(L.cleanStudy(Object.assign({ evil: '<script>' }, STUDY)),
-        { fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, env: [21.97, 55.33, 959.18] });
+        { fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60, env: [21.97, 55.33, 959.18] });
     var d = L.cleanStudy({ fw: '2.0.0', rssi: 0, env: { ok: false, diag: 'no_ack' } });
-    assert.deepStrictEqual(d, { fw: '2.0.0', uptime_s: null, ts: null, rssi: null, env: [null, null, null] });
+    assert.deepStrictEqual(d, { fw: '2.0.0', uptime_s: null, ts: null, rssi: null, period_s: null, env: [null, null, null] });
     assert.deepStrictEqual(L.cleanStudy({ env: { ok: false, temp_c: 20 } }).env, [null, null, null], 'values of a failed reading are ignored');
     assert.deepStrictEqual(L.cleanStudy({ env: { temp_c: 20 } }).env, [null, null, null], 'ok is required');
     ['x', [1], null].forEach(function (x) { assert.strictEqual(L.cleanStudy(x), null); });
@@ -705,6 +705,9 @@ test('pickStudy: a live report is as old as its arrival, a retained one as its t
     assert.strictEqual(spick({ status: null }).online, true, 'no status message yet is fine');
     var late = 1790000000000 + (L.NODE_STALE_S + 1) * 1000;
     assert.strictEqual(spick({ nowMs: late }).online, false, 'no state for > 180 s');
+    var at = function (s, period) { return spick({ nowMs: 1790000000000 + s * 1000 }, { period_s: period }).online; };
+    assert.deepStrictEqual([at(659, 300), at(661, 300), at(179, 60), at(181, 60)], [true, false, true, false], 'the node announces its interval');
+    assert.deepStrictEqual([at(179, 1e9), at(181, 1e9), at(181, 'x')], [true, false, false], 'a wrong interval is ignored');
     assert.strictEqual(spick({ status: 'offline' }).online, false, 'last will');
     assert.strictEqual(spick({ status: 'offline' }).env, undefined, 'no old values while offline');
     var none = spick({}, null); assert.deepStrictEqual([none.online, none.age_s], [false, null]);

@@ -306,7 +306,7 @@ function cleanStudy(m) {
     if (!isObj(m)) return null;
     var e = isObj(m.env) && m.env.ok === true ? m.env : {};
     var out = { fw: text(m.fw, 16), uptime_s: ranged(m.uptime_s, 0, 1e10), ts: ranged(m.ts, 1.6e9, 4e9),
-                rssi: ranged(m.rssi, -127, -1), env: ['temp_c', 'humidity', 'pressure_hpa'].map(function (k, i) {
+                rssi: ranged(m.rssi, -127, -1), period_s: ranged(m.period_s, 20, 3600), env: ['temp_c', 'humidity', 'pressure_hpa'].map(function (k, i) {
                     var v = ranged(e[k], PLAUSIBLE[i][0], PLAUSIBLE[i][1]);
                     if (e[k] !== undefined && e[k] !== null && v === null) warn('study_room/state.' + k, e[k]);
                     return v;
@@ -317,7 +317,10 @@ function cleanStudy(m) {
     return out;
 }
 
-// Online = a status other than 'offline' and a state that is not older than NODE_STALE_S. The node sleeps between
+// The node says how often it reports at least (period_s): two reports may get lost before it counts as offline
+function studyStaleS(n) { return n && n.period_s ? 2 * n.period_s + 60 : NODE_STALE_S; }
+
+// Online = a status other than 'offline' and a state that is not older than studyStaleS(). The node sleeps between
 // its reports and says goodbye first, so its status stays 'online' meanwhile.
 // Age: a report received live is as old as its arrival (right even with a wrong browser clock); a retained one can only
 // be dated by its ts (hub-synchronised clock), and without one its age is unknown.
@@ -326,12 +329,12 @@ function pickStudy(o) {
     var n = o.node;
     if (!n) return { online: false, age_s: null };
     var age = n.rx !== null ? Math.max(0, (o.nowMs - n.rx) / 1000) : n.ts !== null ? Math.max(0, o.nowS - n.ts) : null;
-    var sel = { online: o.status !== 'offline' && age !== null && age < NODE_STALE_S, age_s: age };
+    var sel = { online: o.status !== 'offline' && age !== null && age < studyStaleS(n), age_s: age };
     if (sel.online) for (var k in n) if (k !== 'rx') sel[k] = n[k];
     return sel;
 }
 
-// Uptime now = the last report plus its age (the node reports every 60 s)
+// Uptime now = the last report plus its age (the node reports every few minutes)
 function studyUptime(sel) {
     return sel && sel.uptime_s !== null ? duration(sel.uptime_s + (num(sel.age_s) || 0)) : 'N/A';
 }
@@ -687,7 +690,7 @@ function applyLiving(force) {
 
 var nodeStudy = null, studyStatus = null, studySel = { online: false, age_s: null }, studyKey = '';
 
-// Study room card: the node publishes on its own; offline on its last will or after NODE_STALE_S without a state
+// Study room card: the node publishes on its own; offline on its last will or after studyStaleS() without a state
 function applyStudy(force) {
     var sel = pickStudy({ node: nodeStudy, status: studyStatus, nowS: nowS(), nowMs: Date.now() });
     var t = studyTiles(sel), key = JSON.stringify([sel.online, nodeStudy && nodeStudy.rx, t]);

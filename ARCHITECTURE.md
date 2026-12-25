@@ -213,16 +213,16 @@ topology shows MQ-2 on the plant node. No history chart.
 ### Study room tab (RX140 + ESP-01S study room node)
 
 The study room node (Renesas RX140 + ESP-01S Wi-Fi module + BME680; until 2026-12-24 the bathroom node) measures
-temperature, humidity and pressure. Firmware: `study_room_node` 2.x. Once a minute it wakes up, measures, publishes
-over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to three topics (the third is the history, below):
+temperature, humidity and pressure. Firmware: `study_room_node` 2.x. It measures once a minute; every 5 min, or when a
+value has changed, it publishes over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to three topics (the third is the history, below):
 
 - `<prefix>/study_room/status`: retained `online` / `offline` (last will; stays `online` while the node sleeps).
-- `<prefix>/study_room/state`: retained JSON every 60 s:
+- `<prefix>/study_room/state`: retained JSON every `period_s` seconds or sooner:
   `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s","env":{"ok","temp_c","humidity","pressure_hpa","diag"}}`,
   without the three values when `ok` is false.
 
 `cleanStudy()` validates every field (types, ranges, unknown fields dropped, payload size capped like the others).
-`pickStudy()` decides online/offline: offline on the last will or when the state is older than 180 s. A report received
+`pickStudy()` decides online/offline: offline on the last will or when the state is older than 2 * `period_s` + 60 s (180 s without `period_s`). A report received
 live is as old as the time since it arrived; a retained one is dated by its `ts` (hub-synchronised clock), and a retained
 one without `ts` has an unknown age, so the node shows offline until a live report arrives. `studyTiles()` builds the tiles:
 temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, uptime (last report + its age,
