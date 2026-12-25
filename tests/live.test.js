@@ -680,23 +680,23 @@ function tileOf(tiles, name) { return tiles.filter(function (t) { return t[0] ==
 
 test('cleanStudy: good payload, unknown fields dropped, 0 rssi = unknown, failed sensor = no values', function () {
     assert.deepStrictEqual(L.cleanStudy(Object.assign({ evil: '<script>' }, STUDY)),
-        { fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60, env: [21.97, 55.33, 959.18] });
+        { fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60, env: [21.97, 55.33, 959.18, null] });
     var d = L.cleanStudy({ fw: '2.0.0', rssi: 0, env: { ok: false, diag: 'no_ack' } });
-    assert.deepStrictEqual(d, { fw: '2.0.0', uptime_s: null, ts: null, rssi: null, period_s: null, env: [null, null, null] });
-    assert.deepStrictEqual(L.cleanStudy({ env: { ok: false, temp_c: 20 } }).env, [null, null, null], 'values of a failed reading are ignored');
-    assert.deepStrictEqual(L.cleanStudy({ env: { temp_c: 20 } }).env, [null, null, null], 'ok is required');
+    assert.deepStrictEqual(d, { fw: '2.0.0', uptime_s: null, ts: null, rssi: null, period_s: null, env: [null, null, null, null] });
+    assert.deepStrictEqual(L.cleanStudy({ env: { ok: false, temp_c: 20, gas_kohm: 50 } }).env, [null, null, null, null], 'values of a failed reading are ignored');
+    assert.deepStrictEqual(L.cleanStudy({ env: { temp_c: 20 } }).env, [null, null, null, null], 'ok is required');
     ['x', [1], null].forEach(function (x) { assert.strictEqual(L.cleanStudy(x), null); });
 });
 
 test('cleanStudy: wrong types and out-of-range values rejected, strings cut', function () {
     var c = quiet(function () {
         return L.cleanStudy({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12,
-                              env: { ok: true, temp_c: '21', humidity: 100.1, pressure_hpa: 1e9 } });
+                              env: { ok: true, temp_c: '21', humidity: 100.1, pressure_hpa: 1e9, gas_kohm: 1e9 } });
     });
     assert.strictEqual(c.fw.length, 16); assert.ok(c.fw.indexOf('\n') < 0);
-    assert.deepStrictEqual([c.uptime_s, c.ts, c.rssi, c.env], [null, null, null, [null, null, null]]);
-    assert.deepStrictEqual(L.cleanStudy({ env: 'x' }).env, [null, null, null]);
-    assert.deepStrictEqual(L.cleanStudy({ env: { ok: true, temp_c: 0, humidity: 0, pressure_hpa: 300 } }).env, [0, 0, 300], 'zero is a reading');
+    assert.deepStrictEqual([c.uptime_s, c.ts, c.rssi, c.env], [null, null, null, [null, null, null, null]]);
+    assert.deepStrictEqual(L.cleanStudy({ env: 'x' }).env, [null, null, null, null]);
+    assert.deepStrictEqual(L.cleanStudy({ env: { ok: true, temp_c: 0, humidity: 0, pressure_hpa: 300, gas_kohm: 0 } }).env, [0, 0, 300, null], 'zero is a reading, but not for the gas resistance');
 });
 
 test('pickStudy: a live report is as old as its arrival, a retained one as its ts; last will', function () {
@@ -763,11 +763,11 @@ test('study room history: the node\'s 24 h plus live reports, separate from the 
     var T = 1798113300, skew = L.getSkew(), bed = L.sortedRows().length;
     L.setSkew(T + 100 - Date.now() / 1000);
     L.setStudyHistory({ step: 300, end: T, temp_c: [22.4, null, 22.6], humidity: [50.4, null, 52], pressure_hpa: [960, null, 959.9] });
-    assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[22.4, 50.4, 960], [22.6, 52, 959.9]], 'a gap stays a gap');
+    assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[22.4, 50.4, 960, null], [22.6, 52, 959.9, null]], 'a gap stays a gap');
     assert.strictEqual(L.studyRows()[0][0], T - 600 + 150);
     var rep = L.cleanStudy({ ts: T + 60, env: { ok: true, temp_c: 23, humidity: 53, pressure_hpa: 960.1 } });
     L.addStudyPoint(rep, true);
-    assert.deepStrictEqual(L.studyRows().slice(-1)[0], [T + 60, 23, 53, 960.1], 'live report instead of the running average');
+    assert.deepStrictEqual(L.studyRows().slice(-1)[0], [T + 60, 23, 53, 960.1, null], 'live report instead of the running average');
     assert.strictEqual(L.studyRows().length, 2);
     var noTime = L.cleanStudy({ env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } });
     L.addStudyPoint(noTime, true);
@@ -778,9 +778,32 @@ test('study room history: the node\'s 24 h plus live reports, separate from the 
         L.setStudyHistory('x'); L.setStudyHistory({ step: 300, end: 5 });
         assert.strictEqual(L.studyRows().length, 2, 'a bad message changes nothing');
         L.setStudyHistory({ step: 300, end: T, temp_c: ['<b>', 999, 22.6], humidity: [500, -1, 52] });
-        assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[23, 53, 960.1]], 'implausible values dropped');
+        assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[23, 53, 960.1, null]], 'implausible values dropped');
     });
     assert.strictEqual(L.sortedRows().length, bed, 'the bedroom charts are not touched');
+    L.setSkew(skew);
+});
+
+test('study room air quality: gas resistance against the last 24 h of the room', function () {
+    var T = 1798113300, skew = L.getSkew();
+    L.setSkew(T + 100 - Date.now() / 1000);
+    function hist(n, v) { var h = { step: 300, end: T, temp_c: [], humidity: [], pressure_hpa: [], gas_kohm: [] }; for (var i = 0; i < n; i++) { h.temp_c.push(20); h.humidity.push(50); h.pressure_hpa.push(960); h.gas_kohm.push(v); } return h; }
+    var gas = function (v) { return tileOf(L.studyTiles(spick({}, { env: Object.assign({}, STUDY.env, { gas_kohm: v }) })), 'Air quality (VOC)').slice(1); };
+    L.setStudyHistory(hist(288, null));
+    assert.ok(!L.studyTiles(spick({})).some(function (t) { return t[0] === 'Air quality (VOC)'; }), 'not shown without any value');
+    assert.ok(!L.meshModel(meshInput({ study: spick({}) })).dash[2].rows.some(function (r) { return r.list === 'study/voc'; }));
+    L.setStudyHistory(hist(60, 100));
+    assert.deepStrictEqual(gas(120.5), ['120.5 kΩ', '', 'Learning'], 'less than 6 h: no comparison yet');
+    assert.deepStrictEqual(gas(undefined), ['N/A', 'na', 'not available']);
+    assert.ok(L.meshModel(meshInput({ study: spick({}) })).dash[2].rows.some(function (r) { return r.list === 'study/voc'; }));
+    L.setStudyHistory(hist(288, 100));
+    assert.deepStrictEqual([200, 134, 132, 76, 74, 51, 49].map(function (v) { return gas(v)[2]; }), ['Better', 'Better', 'As usual', 'As usual', 'Worse', 'Worse', 'Much worse']);
+    assert.deepStrictEqual([gas(100)[1], gas(60)[1], gas(20)[1]], ['lvl-good', 'lvl-fair', 'lvl-poor']);
+    assert.strictEqual(L.studyTiles(spick({ status: 'offline' }))[3][1], 'N/A');
+    var h = hist(3, 100); h.gas_kohm = [null, '<b>', 1e9];
+    quiet(function () { L.setStudyHistory(h); });
+    assert.deepStrictEqual(L.studyRows().filter(function (r) { return r[4] !== null; }).length, 0, 'implausible gas values dropped, the others kept');
+    assert.ok(L.studyRows().length >= 3);
     L.setSkew(skew);
 });
 
@@ -817,23 +840,23 @@ test('24 h lists: every sensor of every node gets exactly its own values', funct
     try {
         L.setSkew(skew);
         keys.forEach(function (key, i) { var h = { step: 300, end: end }; h[key] = []; for (var k = 0; k < N; k++) h[key].push(k === 100 ? null : at(i, k)); L.setHistory(h); });
-        var sh = { step: 300, end: end, temp_c: [], humidity: [], pressure_hpa: [] };
-        for (var k = 0; k < N; k++) { sh.temp_c.push(k === 100 ? null : 15 + k % 4); sh.humidity.push(k === 100 ? null : 60 + k % 4); sh.pressure_hpa.push(k === 100 ? null : 980 + k % 4); }
+        var sh = { step: 300, end: end, temp_c: [], humidity: [], pressure_hpa: [], gas_kohm: [] };
+        for (var k = 0; k < N; k++) { sh.temp_c.push(k === 100 ? null : 15 + k % 4); sh.humidity.push(k === 100 ? null : 60 + k % 4); sh.pressure_hpa.push(k === 100 ? null : 980 + k % 4); sh.gas_kohm.push(k === 100 ? null : 150 + k % 4); }
         L.setStudyHistory(sh);
         var m7 = new Array(N + 1).join('1').split(''), he = m7.slice(); m7[100] = he[100] = '-'; m7[50] = '0'; he[60] = '0';
         L.setRoverHistory({ step: 300, end: end, m7: m7.join(''), health: he.join('') }, true);
-        assert.strictEqual(L.LISTS.length, 4 + 1 + 6 + 3 + 2);
+        assert.strictEqual(L.LISTS.length, 4 + 1 + 6 + 4 + 2);
         L.LISTS.forEach(function (d) {
             var l = L.listRows(d, now);
             assert.strictEqual(l.rows.length, 288, d.id);
             assert.strictEqual(l.rows[0].t, end, d.id + ': newest first');
             assert.strictEqual(l.rows[287].t, end - 287 * 300, d.id);
             l.rows.forEach(function (x, n) {
-                var k = 287 - n, want = d.strip ? +(d.strip === 'm7' ? m7 : he)[k] : d.room === 'study' ? [15, 60, 980][d.i] + k % 4 : at(d.i, k);
+                var k = 287 - n, want = d.strip ? +(d.strip === 'm7' ? m7 : he)[k] : d.room === 'study' ? [15, 60, 980, 150][d.i] + k % 4 : at(d.i, k);
                 assert.strictEqual(x.v, k === 100 ? null : want, d.id + ' slot ' + k);
             });
             assert.strictEqual(L.listRuns(l).length, 288, d.id + ': one gap row');
-            assert.ok(/^(\d+(\.\d)? (°C|%|hPa|ppm|lx)|Responding|Healthy)$/.test(L.listValue(d, l.rows[0].v)[0]), d.id + ' ' + L.listValue(d, l.rows[0].v)[0]);
+            assert.ok(/^(\d+(\.\d)? (°C|%|hPa|ppm|lx|kΩ)|Responding|Healthy)$/.test(L.listValue(d, l.rows[0].v)[0]), d.id + ' ' + L.listValue(d, l.rows[0].v)[0]);
         });
         // a day and an hour later: 23 h of it are left as nothing, the last value is still named
         var late = L.listRows(L.LISTS[0], now + 90000);

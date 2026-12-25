@@ -218,8 +218,8 @@ value has changed, it publishes over MQTT/TLS (no hub involved), says goodbye an
 
 - `<prefix>/study_room/status`: retained `online` / `offline` (last will; stays `online` while the node sleeps).
 - `<prefix>/study_room/state`: retained JSON every `period_s` seconds or sooner:
-  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s","env":{"ok","temp_c","humidity","pressure_hpa","diag"}}`,
-  without the three values when `ok` is false.
+  `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s","env":{"ok","temp_c","humidity","pressure_hpa","gas_kohm"?,"diag"}}`,
+  without the values when `ok` is false.
 
 `cleanStudy()` validates every field (types, ranges, unknown fields dropped, payload size capped like the others).
 `pickStudy()` decides online/offline: offline on the last will or when the state is older than 2 * `period_s` + 60 s (180 s without `period_s`). A report received
@@ -231,10 +231,16 @@ The old `bathroom` topics are no longer read.
 
 24 h charts (temperature, humidity, pressure; the bedroom's chart code with its own data): the node keeps 5-minute
 averages in its own flash and publishes all of them, retained, on `<prefix>/study_room/history` whenever a new
-5-minute slot starts: `{"step":300,"end","temp_c":[..],"humidity":[..],"pressure_hpa":[..]}`, null = no value (at most
-~5 KB). `setStudyHistory()` validates it with the hub's `parseHistory()` and replaces the previous message;
+5-minute slot starts: `{"step":300,"end","temp_c":[..],"humidity":[..],"pressure_hpa":[..],"gas_kohm":[..]}`, null = no value (at most
+~6 KB; `gas_kohm` since firmware 2.3.0). `setStudyHistory()` validates it with the hub's `parseHistory()` and replaces the previous message;
 `addStudyPoint()` adds the live reports in between. The charts stay while the node is offline or unplugged; a power
 cut loses at most the running 5 minutes.
+
+Air quality (VOC) = resistance of the BME680's gas sensor (`gas_kohm`, lower = more vapours). No absolute scale, so
+`gasTrend()` rates it against the median of the last 24 h (`gasUsual()`, at least 6 h of values, before that "Learning"):
+below 0.5 "Much worse", below 0.75 "Worse", up to 1.33 "As usual", above "Better". Tile, chart (own column, `STUDY_COLS`),
+list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). As of 2026-12-25 there is
+none: the sensor restarts when its gas heater starts (hardware, see the node's README).
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
