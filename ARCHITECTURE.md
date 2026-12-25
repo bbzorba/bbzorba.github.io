@@ -239,8 +239,8 @@ cut loses at most the running 5 minutes.
 Air quality (VOC) = resistance of the BME680's gas sensor (`gas_kohm`, lower = more vapours). No absolute scale, so
 `gasTrend()` rates it against the median of the last 24 h (`gasUsual()`, at least 6 h of values, before that "Learning"):
 below 0.5 "Much worse", below 0.75 "Worse", up to 1.33 "As usual", above "Better". Tile, chart (own column, `STUDY_COLS`),
-list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). As of 2026-12-25 there is
-none: the sensor restarts when its gas heater starts (hardware, see the node's README).
+list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since firmware 2.3.7 there is
+none: the gas measurement is off, the sensor cannot run its heater (see the node's README).
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
