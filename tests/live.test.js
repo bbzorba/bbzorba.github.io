@@ -480,11 +480,11 @@ test('topology: M7 not responding -> flight controller node greyed (off), i.MX n
     assert.strictEqual(rowsOf(m, 'm7')['Last data'], '0 s old');
 });
 
-test('rooms: Study room holds its node, Bathroom is empty, drawn in both layouts', function () {
+test('rooms: every room holds its node, drawn in both layouts', function () {
     var names = L.ROOMS.map(function (r) { return r.name; });
     ['Bedroom', 'Living room', 'Study room', 'Bathroom', 'Workshop'].forEach(function (nm) { assert.ok(names.indexOf(nm) >= 0, nm); });
     var rooms = {}; L.meshRooms().forEach(function (r) { rooms[r.name] = r.nodes; });
-    assert.deepStrictEqual(rooms['Study room'], ['study']); assert.deepStrictEqual(rooms.Bathroom, []);
+    assert.deepStrictEqual(rooms.Bathroom, ['bathroom']); assert.deepStrictEqual(rooms['Study room'], ['study']);
     assert.deepStrictEqual(rooms.Bedroom, ['hub']); assert.deepStrictEqual(rooms.Workshop, ['rover', 'm7']);
     assert.strictEqual(L.roomName('study'), 'Study room'); assert.strictEqual(L.roomName(null), 'Internet');
     // every node is in a known room (or outside: the broker)
@@ -671,40 +671,40 @@ test('tall layout: living-broker curve and its label avoid room text', function 
     boxes.forEach(function (b) { assert.ok(m[0] + 75 <= b[0] || m[0] - 75 >= b[2] || m[1] + 9 <= b[1] || m[1] - 9 >= b[3], 'label overlaps room text ' + b); });
 });
 
-/* ---------- study room node (<prefix>/study_room/state + status) ---------- */
+/* ---------- bathroom node (<prefix>/bathroom/state + status) ---------- */
 
-var STUDY = { node: 'study_room', fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60,
+var BATH = { node: 'bathroom', fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60,
               env: { ok: true, temp_c: 21.97, humidity: 55.33, pressure_hpa: 959.18, diag: 'ok' } };
 function spick(over, nodeOver) {
-    var node = nodeOver === null ? null : Object.assign(L.cleanStudy(Object.assign({}, STUDY, nodeOver)), { rx: 1790000000000 });
+    var node = nodeOver === null ? null : Object.assign(L.cleanBath(Object.assign({}, BATH, nodeOver)), { rx: 1790000000000 });
     var o = { node: node, status: 'online', nowS: 1790000030, nowMs: 1790000030000 };
     for (var k in over) o[k] = over[k];
-    return L.pickStudy(o);
+    return L.pickBath(o);
 }
 function tileOf(tiles, name) { return tiles.filter(function (t) { return t[0] === name; })[0]; }
 
-test('cleanStudy: good payload, unknown fields dropped, 0 rssi = unknown, failed sensor = no values', function () {
-    assert.deepStrictEqual(L.cleanStudy(Object.assign({ evil: '<script>' }, STUDY)),
+test('cleanBath: good payload, unknown fields dropped, 0 rssi = unknown, failed sensor = no values', function () {
+    assert.deepStrictEqual(L.cleanBath(Object.assign({ evil: '<script>' }, BATH)),
         { fw: '2.0.0', uptime_s: 3600, ts: 1790000000, rssi: -58, period_s: 60, env: [21.97, 55.33, 959.18, null] });
-    var d = L.cleanStudy({ fw: '2.0.0', rssi: 0, env: { ok: false, diag: 'no_ack' } });
+    var d = L.cleanBath({ fw: '2.0.0', rssi: 0, env: { ok: false, diag: 'no_ack' } });
     assert.deepStrictEqual(d, { fw: '2.0.0', uptime_s: null, ts: null, rssi: null, period_s: null, env: [null, null, null, null] });
-    assert.deepStrictEqual(L.cleanStudy({ env: { ok: false, temp_c: 20, gas_kohm: 50 } }).env, [null, null, null, null], 'values of a failed reading are ignored');
-    assert.deepStrictEqual(L.cleanStudy({ env: { temp_c: 20 } }).env, [null, null, null, null], 'ok is required');
-    ['x', [1], null].forEach(function (x) { assert.strictEqual(L.cleanStudy(x), null); });
+    assert.deepStrictEqual(L.cleanBath({ env: { ok: false, temp_c: 20, gas_kohm: 50 } }).env, [null, null, null, null], 'values of a failed reading are ignored');
+    assert.deepStrictEqual(L.cleanBath({ env: { temp_c: 20 } }).env, [null, null, null, null], 'ok is required');
+    ['x', [1], null].forEach(function (x) { assert.strictEqual(L.cleanBath(x), null); });
 });
 
-test('cleanStudy: wrong types and out-of-range values rejected, strings cut', function () {
+test('cleanBath: wrong types and out-of-range values rejected, strings cut', function () {
     var c = quiet(function () {
-        return L.cleanStudy({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12,
+        return L.cleanBath({ fw: '1.0.0\n<img>' + new Array(50).join('a'), uptime_s: -1, ts: 'x', rssi: 12,
                               env: { ok: true, temp_c: '21', humidity: 100.1, pressure_hpa: 1e9, gas_kohm: 1e9 } });
     });
     assert.strictEqual(c.fw.length, 16); assert.ok(c.fw.indexOf('\n') < 0);
     assert.deepStrictEqual([c.uptime_s, c.ts, c.rssi, c.env], [null, null, null, [null, null, null, null]]);
-    assert.deepStrictEqual(L.cleanStudy({ env: 'x' }).env, [null, null, null, null]);
-    assert.deepStrictEqual(L.cleanStudy({ env: { ok: true, temp_c: 0, humidity: 0, pressure_hpa: 300, gas_kohm: 0 } }).env, [0, 0, 300, null], 'zero is a reading, but not for the gas resistance');
+    assert.deepStrictEqual(L.cleanBath({ env: 'x' }).env, [null, null, null, null]);
+    assert.deepStrictEqual(L.cleanBath({ env: { ok: true, temp_c: 0, humidity: 0, pressure_hpa: 300, gas_kohm: 0 } }).env, [0, 0, 300, null], 'zero is a reading, but not for the gas resistance');
 });
 
-test('pickStudy: a live report is as old as its arrival, a retained one as its ts; last will', function () {
+test('pickBath: a live report is as old as its arrival, a retained one as its ts; last will', function () {
     var s = spick({});
     assert.strictEqual(s.online, true); assert.strictEqual(s.age_s, 30); assert.strictEqual(s.env[1], 55.33); assert.strictEqual(s.rx, undefined);
     assert.strictEqual(spick({ status: null }).online, true, 'no status message yet is fine');
@@ -723,31 +723,31 @@ test('pickStudy: a live report is as old as its arrival, a retained one as its t
     assert.deepStrictEqual([ahead.online, ahead.age_s], [true, 30]);
 });
 
-test('pickStudy: retained report', function () {
+test('pickBath: retained report', function () {
     var kept = function (over, ts) {
-        var node = Object.assign(L.cleanStudy(Object.assign({}, STUDY, { ts: ts })), { rx: null });
-        return L.pickStudy(Object.assign({ node: node, status: 'online', nowS: 1790000030, nowMs: 1790000030000 }, over));
+        var node = Object.assign(L.cleanBath(Object.assign({}, BATH, { ts: ts })), { rx: null });
+        return L.pickBath(Object.assign({ node: node, status: 'online', nowS: 1790000030, nowMs: 1790000030000 }, over));
     };
-    assert.deepStrictEqual([kept({}, STUDY.ts).online, kept({}, STUDY.ts).age_s], [true, 30]);
-    assert.strictEqual(kept({ nowS: 1790000000 + L.NODE_STALE_S - 1 }, STUDY.ts).online, true);
-    assert.strictEqual(kept({ nowS: 1790000000 + L.NODE_STALE_S + 1 }, STUDY.ts).online, false);
-    assert.strictEqual(kept({ nowS: 1789999990 }, STUDY.ts).age_s, 0, 'node clock ahead is not a negative age');
+    assert.deepStrictEqual([kept({}, BATH.ts).online, kept({}, BATH.ts).age_s], [true, 30]);
+    assert.strictEqual(kept({ nowS: 1790000000 + L.NODE_STALE_S - 1 }, BATH.ts).online, true);
+    assert.strictEqual(kept({ nowS: 1790000000 + L.NODE_STALE_S + 1 }, BATH.ts).online, false);
+    assert.strictEqual(kept({ nowS: 1789999990 }, BATH.ts).age_s, 0, 'node clock ahead is not a negative age');
     var s = kept({}, undefined);
     assert.deepStrictEqual([s.online, s.age_s, s.env], [false, null, undefined], 'no ts: age unknown');
 });
 
-test('studyTiles: climate rated like the bedroom, N/A without a reading and while offline', function () {
-    var t = L.studyTiles(spick({}));
+test('bathTiles: climate rated like the bedroom, N/A without a reading and while offline', function () {
+    var t = L.bathTiles(spick({}));
     [0, 1, 2].forEach(function (i) {
-        var lv = L.level(i, STUDY.env[L.SERIES[i].key]);
-        assert.deepStrictEqual(tileOf(t, L.SERIES[i].name), [L.SERIES[i].name, L.fmtVal(i, STUDY.env[L.SERIES[i].key]), 'lvl-' + lv[0], lv[1]]);
+        var lv = L.level(i, BATH.env[L.SERIES[i].key]);
+        assert.deepStrictEqual(tileOf(t, L.SERIES[i].name), [L.SERIES[i].name, L.fmtVal(i, BATH.env[L.SERIES[i].key]), 'lvl-' + lv[0], lv[1]]);
     });
     assert.deepStrictEqual(tileOf(t, 'Wi-Fi signal').slice(1), ['-58 dBm', 'lvl-good', 'Good']);
     assert.strictEqual(tileOf(t, 'Uptime')[1], '1 h 0 min');
     assert.ok(!t.some(function (x) { return x[0] === 'Firmware'; }), 'no firmware version on the page');
-    var bad = L.studyTiles(spick({}, { env: { ok: false, diag: 'timeout' } }));
+    var bad = L.bathTiles(spick({}, { env: { ok: false, diag: 'timeout' } }));
     assert.deepStrictEqual(bad.slice(0, 3).map(function (x) { return x[1]; }), ['N/A', 'N/A', 'N/A']);
-    [spick({ status: 'offline' }), undefined].forEach(function (s) { L.studyTiles(s).forEach(function (x) { assert.strictEqual(x[1], 'N/A', x[0]); }); });
+    [spick({ status: 'offline' }), undefined].forEach(function (s) { L.bathTiles(s).forEach(function (x) { assert.strictEqual(x[1], 'N/A', x[0]); }); });
 });
 
 test('living room gas (MQ-2): present, absent, alarm, warm-up', function () {
@@ -764,76 +764,76 @@ test('living room gas (MQ-2): present, absent, alarm, warm-up', function () {
     assert.strictEqual(c({ gas_mv: 'x', gas_alarm: 1 }).gas_alarm, null, 'bad types dropped');
 });
 
-test('study room history: the node\'s 24 h plus live reports, separate from the bedroom, kept while it is offline', function () {
+test('bathroom history: the node\'s 24 h plus live reports, separate from the bedroom, kept while it is offline', function () {
     var T = 1798113300, skew = L.getSkew(), bed = L.sortedRows().length;
     L.setSkew(T + 100 - Date.now() / 1000);
-    L.setStudyHistory({ step: 300, end: T, temp_c: [22.4, null, 22.6], humidity: [50.4, null, 52], pressure_hpa: [960, null, 959.9] });
-    assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[22.4, 50.4, 960, null], [22.6, 52, 959.9, null]], 'a gap stays a gap');
-    assert.strictEqual(L.studyRows()[0][0], T - 600 + 150);
-    var rep = L.cleanStudy({ ts: T + 60, env: { ok: true, temp_c: 23, humidity: 53, pressure_hpa: 960.1 } });
-    L.addStudyPoint(rep, true);
-    assert.deepStrictEqual(L.studyRows().slice(-1)[0], [T + 60, 23, 53, 960.1, null], 'live report instead of the running average');
-    assert.strictEqual(L.studyRows().length, 2);
-    var noTime = L.cleanStudy({ env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } });
-    L.addStudyPoint(noTime, true);
-    L.addStudyPoint(L.cleanStudy({ ts: T + 90, env: { ok: false } }), false);
-    L.addStudyPoint(L.cleanStudy({ ts: T + 90000, env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } }), false);
-    assert.strictEqual(L.studyRows().length, 2, 'no time, no reading or a time in the future: not charted');
+    L.setBathHistory({ step: 300, end: T, temp_c: [22.4, null, 22.6], humidity: [50.4, null, 52], pressure_hpa: [960, null, 959.9] });
+    assert.deepStrictEqual(L.bathRows().map(function (r) { return r.slice(1); }), [[22.4, 50.4, 960, null], [22.6, 52, 959.9, null]], 'a gap stays a gap');
+    assert.strictEqual(L.bathRows()[0][0], T - 600 + 150);
+    var rep = L.cleanBath({ ts: T + 60, env: { ok: true, temp_c: 23, humidity: 53, pressure_hpa: 960.1 } });
+    L.addBathPoint(rep, true);
+    assert.deepStrictEqual(L.bathRows().slice(-1)[0], [T + 60, 23, 53, 960.1, null], 'live report instead of the running average');
+    assert.strictEqual(L.bathRows().length, 2);
+    var noTime = L.cleanBath({ env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } });
+    L.addBathPoint(noTime, true);
+    L.addBathPoint(L.cleanBath({ ts: T + 90, env: { ok: false } }), false);
+    L.addBathPoint(L.cleanBath({ ts: T + 90000, env: { ok: true, temp_c: 1, humidity: 2, pressure_hpa: 900 } }), false);
+    assert.strictEqual(L.bathRows().length, 2, 'no time, no reading or a time in the future: not charted');
     quiet(function () {
-        L.setStudyHistory('x'); L.setStudyHistory({ step: 300, end: 5 });
-        assert.strictEqual(L.studyRows().length, 2, 'a bad message changes nothing');
-        L.setStudyHistory({ step: 300, end: T, temp_c: ['<b>', 999, 22.6], humidity: [500, -1, 52] });
-        assert.deepStrictEqual(L.studyRows().map(function (r) { return r.slice(1); }), [[23, 53, 960.1, null]], 'implausible values dropped');
+        L.setBathHistory('x'); L.setBathHistory({ step: 300, end: 5 });
+        assert.strictEqual(L.bathRows().length, 2, 'a bad message changes nothing');
+        L.setBathHistory({ step: 300, end: T, temp_c: ['<b>', 999, 22.6], humidity: [500, -1, 52] });
+        assert.deepStrictEqual(L.bathRows().map(function (r) { return r.slice(1); }), [[23, 53, 960.1, null]], 'implausible values dropped');
     });
     assert.strictEqual(L.sortedRows().length, bed, 'the bedroom charts are not touched');
     L.setSkew(skew);
 });
 
-test('study room air quality: index 0..500 against the cleanest air of the room\'s last 24 h', function () {
+test('bathroom air quality: index 0..500 against the cleanest air of the room\'s last 24 h', function () {
     var T = 1798113300, skew = L.getSkew();
     L.setSkew(T + 100 - Date.now() / 1000);
     function hist(n, v) { var h = { step: 300, end: T, temp_c: [], humidity: [], pressure_hpa: [], gas_kohm: [] }; for (var i = 0; i < n; i++) { h.temp_c.push(20); h.humidity.push(50); h.pressure_hpa.push(960); h.gas_kohm.push(v); } return h; }
-    var gas = function (v) { return tileOf(L.studyTiles(spick({}, { env: Object.assign({}, STUDY.env, { gas_kohm: v }) })), 'Air quality (VOC)').slice(1); };
-    L.setStudyHistory(hist(288, null));
-    assert.ok(!L.studyTiles(spick({})).some(function (t) { return t[0] === 'Air quality (VOC)'; }), 'not shown without any value');
-    assert.ok(!L.meshModel(meshInput({ study: spick({}) })).dash[2].rows.some(function (r) { return r.list === 'study/voc'; }));
+    var gas = function (v) { return tileOf(L.bathTiles(spick({}, { env: Object.assign({}, BATH.env, { gas_kohm: v }) })), 'Air quality (VOC)').slice(1); };
+    L.setBathHistory(hist(288, null));
+    assert.ok(!L.bathTiles(spick({})).some(function (t) { return t[0] === 'Air quality (VOC)'; }), 'not shown without any value');
+    assert.ok(!L.meshModel(meshInput({ bath: spick({}) })).dash[2].rows.some(function (r) { return r.list === 'bathroom/voc'; }));
     // the newest slot has a live report without gas (an earlier test), so one value less counts
-    L.setStudyHistory(hist(72, 100));
+    L.setBathHistory(hist(72, 100));
     assert.deepStrictEqual(gas(120.5).slice(0, 2), ['Learning', ''], '1 h left out + less than 5 h: no index yet');
     assert.ok(/^index from about \d\d:\d\d$/.test(gas(120.5)[2]), gas(120.5)[2]);
-    assert.ok(Math.abs(L.gasStats('study').ready - (T + 400)) <= 1, 'one more value needed');
+    assert.ok(Math.abs(L.gasStats('bathroom').ready - (T + 400)) <= 1, 'one more value needed');
     assert.deepStrictEqual(gas(undefined), ['N/A', 'na', 'not available']);
-    var noList = L.meshModel(meshInput({ study: spick({}) })).dash[2].rows.filter(function (r) { return r.k === 'Air quality (VOC)'; });
+    var noList = L.meshModel(meshInput({ bath: spick({}) })).dash[2].rows.filter(function (r) { return r.k === 'Air quality (VOC)'; });
     assert.strictEqual(noList.length, 1); assert.strictEqual(noList[0].list, null, 'no list while learning');
-    L.setStudyHistory(hist(73, 100));
+    L.setBathHistory(hist(73, 100));
     assert.deepStrictEqual(gas(100), ['25 / 500', 'lvl-good', 'Good']);
-    assert.ok(L.meshModel(meshInput({ study: spick({}) })).dash[2].rows.some(function (r) { return r.list === 'study/voc'; }));
+    assert.ok(L.meshModel(meshInput({ bath: spick({}) })).dash[2].rows.some(function (r) { return r.list === 'bathroom/voc'; }));
     // the first hour of a new sensor counts neither for the reference nor as an index
     var run = hist(100, 100); for (var q = 0; q < 12; q++) run.gas_kohm[q] = 1000;
-    L.setStudyHistory(run);
-    assert.strictEqual(L.gasStats('study').ref, 100);
-    assert.strictEqual(L.gasIndex('study', 1000, T - 99 * 300), null);
-    assert.strictEqual(L.gasIndex('study', 100, T - 80 * 300), 25);
+    L.setBathHistory(run);
+    assert.strictEqual(L.gasStats('bathroom').ref, 100);
+    assert.strictEqual(L.gasIndex('bathroom', 1000, T - 99 * 300), null);
+    assert.strictEqual(L.gasIndex('bathroom', 100, T - 80 * 300), 25);
     // a full day is no new sensor; cleaner air = lower index, never outside 0..500
-    L.setStudyHistory(hist(288, 100));
-    assert.strictEqual(L.gasIndex('study', 100, T - 287 * 300), 25);
+    L.setBathHistory(hist(288, 100));
+    assert.strictEqual(L.gasIndex('bathroom', 100, T - 287 * 300), 25);
     assert.deepStrictEqual([10000, 200, 130, 100, 78, 77, 50, 47, 46, 33.3, 17, 16, 10, 0.1].map(function (v) { return gas(v)[0]; }).map(parseFloat),
         [0, 0, 0, 25, 49, 51, 93, 99, 101, 132, 198, 204, 250, 500]);
     assert.deepStrictEqual([100, 78, 77, 47, 46, 17, 16].map(function (v) { return gas(v)[2]; }), ['Good', 'Good', 'Moderate', 'Moderate', 'Poor', 'Poor', 'Very poor']);
     assert.deepStrictEqual([gas(100)[1], gas(60)[1], gas(20)[1]], ['lvl-good', 'lvl-fair', 'lvl-poor']);
-    assert.strictEqual(L.studyTiles(spick({ status: 'offline' }))[3][1], 'N/A');
+    assert.strictEqual(L.bathTiles(spick({ status: 'offline' }))[3][1], 'N/A');
     var h = hist(3, 100); h.gas_kohm = [null, '<b>', 1e9];
-    quiet(function () { L.setStudyHistory(h); });
-    assert.deepStrictEqual(L.studyRows().filter(function (r) { return r[4] !== null; }).length, 0, 'implausible gas values dropped, the others kept');
-    assert.ok(L.studyRows().length >= 3);
+    quiet(function () { L.setBathHistory(h); });
+    assert.deepStrictEqual(L.bathRows().filter(function (r) { return r[4] !== null; }).length, 0, 'implausible gas values dropped, the others kept');
+    assert.ok(L.bathRows().length >= 3);
     L.setSkew(skew);
 });
 
-test('study room: the page reads its topics and no old ones', function () {
+test('bathroom: the page reads its topics and no old ones', function () {
     var fs = require('fs'), path = require('path');
     var js = fs.readFileSync(path.join(__dirname, '..', 'static', 'live.js'), 'utf8'), html = fs.readFileSync(path.join(__dirname, '..', 'templates', 'live.html'), 'utf8');
-    assert.ok(js.indexOf("'/study_room/state'") > 0 && js.indexOf("'/study_room/status'") > 0);
-    assert.ok(js.indexOf('/kitchen/') < 0 && js.indexOf('/bathroom/') < 0 && html.toLowerCase().indexOf('bathroom') < 0);
+    assert.ok(js.indexOf("'/bathroom/state'") > 0 && js.indexOf("'/bathroom/status'") > 0);
+    assert.ok(js.indexOf('/kitchen/') < 0 && html.toLowerCase().indexOf('kitchen') < 0);
 });
 
 test('dashboard: first tab, one column per node, offline = N/A, every link leads to a list', function () {
@@ -842,8 +842,8 @@ test('dashboard: first tab, one column per node, offline = N/A, every link leads
     L.TABS.forEach(function (k) { assert.ok(html.indexOf('id="tab-' + k + '"') > 0 && html.indexOf('id="panel-' + k + '"') > 0, k); });
     var ids = L.LISTS.map(function (x) { return x.id; });
     function cols(o) { return L.meshModel(meshInput(o)).dash; }
-    var on = cols({ study: spick({}), hubLive: true });
-    assert.deepStrictEqual(on.map(function (c) { return c.name; }), ['Bedroom', 'Living room', 'Study room', 'Drone/Rover']);
+    var on = cols({ bath: spick({}), hubLive: true });
+    assert.deepStrictEqual(on.map(function (c) { return c.name; }), ['Bedroom', 'Living room', 'Bathroom', 'Study room', 'Drone/Rover']);
     on.forEach(function (c) {
         assert.ok(L.TABS.indexOf(c.tab) > 0, c.tab);
         c.rows.forEach(function (x) { if (x.list) assert.ok(ids.indexOf(x.list) >= 0, x.list); });
@@ -864,7 +864,7 @@ test('24 h lists: every sensor of every node gets exactly its own values', funct
         keys.forEach(function (key, i) { var h = { step: 300, end: end }; h[key] = []; for (var k = 0; k < N; k++) h[key].push(k === 100 ? null : at(i, k)); L.setHistory(h); });
         var sh = { step: 300, end: end, temp_c: [], humidity: [], pressure_hpa: [], gas_kohm: [] };
         for (var k = 0; k < N; k++) { sh.temp_c.push(k === 100 ? null : 15 + k % 4); sh.humidity.push(k === 100 ? null : 60 + k % 4); sh.pressure_hpa.push(k === 100 ? null : 980 + k % 4); sh.gas_kohm.push(k === 100 ? null : 150 + k % 4); }
-        L.setStudyHistory(sh);
+        L.setBathHistory(sh);
         var m7 = new Array(N + 1).join('1').split(''), he = m7.slice(); m7[100] = he[100] = '-'; m7[50] = '0'; he[60] = '0';
         L.setRoverHistory({ step: 300, end: end, m7: m7.join(''), health: he.join('') }, true);
         assert.strictEqual(L.LISTS.length, 5 + 1 + 6 + 4 + 2);
@@ -874,16 +874,16 @@ test('24 h lists: every sensor of every node gets exactly its own values', funct
             assert.strictEqual(l.rows[0].t, end, d.id + ': newest first');
             assert.strictEqual(l.rows[287].t, end - 287 * 300, d.id);
             l.rows.forEach(function (x, n) {
-                var k = 287 - n, want = d.strip ? +(d.strip === 'm7' ? m7 : he)[k] : d.gas ? L.gasIndex(d.room, (d.room === 'study' ? 150 : 60) + k % 4) : d.room === 'study' ? [15, 60, 980][d.i] + k % 4 : at(d.i, k);
+                var k = 287 - n, want = d.strip ? +(d.strip === 'm7' ? m7 : he)[k] : d.gas ? L.gasIndex(d.room, (d.room === 'bathroom' ? 150 : 60) + k % 4) : d.room === 'bathroom' ? [15, 60, 980][d.i] + k % 4 : at(d.i, k);
                 assert.strictEqual(x.v, k === 100 ? null : want, d.id + ' slot ' + k);
             });
             assert.strictEqual(L.listRuns(l).length, 288, d.id + ': one gap row');
             assert.ok(/^(\d+(\.\d)? (°C|%|hPa|ppm|lx|\/ 500)|Responding|Healthy)$/.test(L.listValue(d, l.rows[0].v)[0]), d.id + ' ' + L.listValue(d, l.rows[0].v)[0]);
         });
-        // each room's air quality is rated against its own usual value (bedroom 63, study room 153 kOhm = 25)
-        assert.ok(L.gasSeen('bedroom') && L.gasSeen('study'));
+        // each room's air quality is rated against its own usual value (bedroom 63, bathroom 153 kOhm = 25)
+        assert.ok(L.gasSeen('bedroom') && L.gasSeen('bathroom'));
         assert.deepStrictEqual(L.vocTile(true, 63, 'bedroom').slice(1), ['25 / 500', 'lvl-good', 'Good']);
-        assert.strictEqual(L.vocTile(true, 63, 'study')[3], 'Poor');
+        assert.strictEqual(L.vocTile(true, 63, 'bathroom')[3], 'Poor');
         assert.strictEqual(L.vocTile(true, 40, 'bedroom')[3], 'Moderate');
         assert.strictEqual(L.vocTile(true, null, 'bedroom')[3], 'not available');
         // a day and an hour later: 23 h of it are left as nothing, the last value is still named
@@ -893,31 +893,66 @@ test('24 h lists: every sensor of every node gets exactly its own values', funct
     } finally { Date.now = realNow; L.setSkew(0); }
 });
 
-test('study room uptime: counts on between reports, card and topology agree', function () {
-    function up(u) { return tileOf(L.studyTiles(spick({}, { uptime_s: u })), 'Uptime')[1]; }   // the report is 30 s old
+test('bathroom uptime: counts on between reports, card and topology agree', function () {
+    function up(u) { return tileOf(L.bathTiles(spick({}, { uptime_s: u })), 'Uptime')[1]; }   // the report is 30 s old
     assert.strictEqual(up(6), '36 s'); assert.strictEqual(up(40), '1 min'); assert.strictEqual(up(90000), '1 d 1 h');
     assert.strictEqual(quiet(function () { return up(-5); }), 'N/A');
-    assert.strictEqual(rowsOf(L.meshModel(meshInput({ study: spick({}) })), 'study').Uptime, '1 h 0 min');
-    assert.strictEqual(rowsOf(L.meshModel(meshInput({ study: null })), 'study').Uptime, 'N/A');
+    assert.strictEqual(rowsOf(L.meshModel(meshInput({ bath: spick({}) })), 'bathroom').Uptime, '1 h 0 min');
+    assert.strictEqual(rowsOf(L.meshModel(meshInput({ bath: null })), 'bathroom').Uptime, 'N/A');
 });
 
-test('meshModel: study room node and its direct MQTT link', function () {
-    var on = L.meshModel(meshInput({ study: spick({}) }));
-    assert.strictEqual(on.nodes.study.online, true); assert.strictEqual(on.nodes.study.status, 'online');
-    assert.deepStrictEqual(on.links['study-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
-    assert.strictEqual(rowsOf(on, 'study').Humidity, L.fmtVal(1, 55.33));
+test('meshModel: bathroom node and its direct MQTT link', function () {
+    var on = L.meshModel(meshInput({ bath: spick({}) }));
+    assert.strictEqual(on.nodes.bathroom.online, true); assert.strictEqual(on.nodes.bathroom.status, 'online');
+    assert.deepStrictEqual(on.links['bathroom-broker'], { up: true, text: 'MQTT · Wi-Fi -58 dBm' });
+    assert.strictEqual(rowsOf(on, 'bathroom').Humidity, L.fmtVal(1, 55.33));
     var off = L.meshModel(meshInput({}));
-    assert.strictEqual(off.nodes.study.online, false); assert.strictEqual(off.links['study-broker'].up, false);
-    assert.strictEqual(rowsOf(off, 'study').Humidity, 'N/A');
-    assert.strictEqual(L.meshModel(meshInput({ study: spick({ status: 'offline' }), hubLive: true })).nodes.study.online, false);
-    assert.strictEqual(L.meshModel(meshInput({ study: spick({}), hubLive: false })).nodes.study.online, true, 'independent of the hub');
+    assert.strictEqual(off.nodes.bathroom.online, false); assert.strictEqual(off.links['bathroom-broker'].up, false);
+    assert.strictEqual(rowsOf(off, 'bathroom').Humidity, 'N/A');
+    assert.strictEqual(L.meshModel(meshInput({ bath: spick({ status: 'offline' }), hubLive: true })).nodes.bathroom.online, false);
+    assert.strictEqual(L.meshModel(meshInput({ bath: spick({}), hubLive: false })).nodes.bathroom.online, true, 'independent of the hub');
 });
 
-test('layout: study room node sits in the Study room in both layouts', function () {
+/* ---------- study room node: BeagleBone Black (<prefix>/study_room/state + status) ---------- */
+
+var BBB = { node: 'study_room', fw: '0.1.0', uptime_s: 3600, ts: 1790000000, period_s: 60, sys: { slot: 'B', cpu_pct: 3.4, mem_pct: 12, data_pct: 95, net_mbit: 100 } };
+function bbb(over, sys) {
+    var n = L.cleanStudy(Object.assign({}, BBB, over, { sys: Object.assign({}, BBB.sys, sys) }));
+    n.rx = 1790000000000;
+    return L.pickBath({ node: n, status: 'online', nowS: 1790000030, nowMs: 1790000030000 });
+}
+
+test('study room node: fields validated, tiles, N/A while offline', function () {
+    assert.deepStrictEqual(L.studyTiles(bbb()), [['System', '0.1.0', '', 'from slot B'], ['CPU load', '3 %', 'lvl-good', 'Normal'], ['Memory in use', '12 %', 'lvl-good', 'Normal'],
+        ['Data partition', '95 %', 'lvl-fair', 'High'], ['Ethernet', '100 Mbit/s', '', ''], ['Uptime', '1 h 0 min', '', '']]);
+    quiet(function () {
+        var d = L.cleanStudy({ fw: 5, uptime_s: 'x', evil: '<script>', sys: { slot: '<b>', cpu_pct: 101, mem_pct: -1, data_pct: '7', net_mbit: 1e9 } });
+        assert.ok(d.slot === null && d.cpu_pct === null && d.mem_pct === null && d.data_pct === null && d.net_mbit === null && !('evil' in d));
+    });
+    ['x', [1], null].forEach(function (x) { assert.strictEqual(L.cleanStudy(x), null); });
+    [undefined, { online: false, age_s: null }].forEach(function (x) { L.studyTiles(x).forEach(function (t) { assert.strictEqual(t[1], 'N/A', t[0]); }); });
+    L.studyTiles(L.pickBath({ node: null })).forEach(function (t) { assert.strictEqual(t[2], 'na'); });
+    // the RX140 published on this topic before it moved to the bathroom: such a message shows no climate values
+    assert.strictEqual(L.cleanStudy(BATH).cpu_pct, null);
+});
+
+test('meshModel: study room node, its direct MQTT link and its column; both layouts', function () {
+    var on = L.meshModel(meshInput({ study: bbb() })), off = L.meshModel(meshInput({}));
+    assert.ok(on.nodes.study.online && !on.nodes.bathroom.online && on.links['study-broker'].up && !on.links['bathroom-broker'].up);
+    assert.strictEqual(rowsOf(on, 'study')['CPU load'], '3 %');
+    assert.ok(on.dash[3].id === 'study' && on.dash[3].online && !on.dash[2].online);
+    assert.ok(!off.nodes.study.online && !off.dash[3].online);
     ['wide', 'tall'].forEach(function (k) {
         var Lay = L.meshLayout(k), r = Lay.rooms.study, p = Lay.nodes.study;
         assert.ok(p[0] > r[0] + 20 && p[0] < r[0] + r[2] - 20 && p[1] > r[1] && p[1] < r[1] + r[3], k);
-        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'study-broker' && l.a === 'study' && l.b === 'broker'; }));
+    });
+});
+
+test('layout: bathroom node sits in the Bathroom in both layouts', function () {
+    ['wide', 'tall'].forEach(function (k) {
+        var Lay = L.meshLayout(k), r = Lay.rooms.bathroom, p = Lay.nodes.bathroom;
+        assert.ok(p[0] > r[0] + 20 && p[0] < r[0] + r[2] - 20 && p[1] > r[1] && p[1] < r[1] + r[3], k);
+        assert.ok(L.MESH_LINKS.some(function (l) { return l.id === 'bathroom-broker' && l.a === 'bathroom' && l.b === 'broker'; }));
     });
 });
 

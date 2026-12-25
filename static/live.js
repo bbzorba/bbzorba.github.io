@@ -31,13 +31,13 @@ var SERIES = [
     // Living room soil moisture: one chart, one line per plant (see PLANTS)
     { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10, multi: true,
       empty: [0, 100] },
-    // Bedroom (BME688), study room (BME680, off since firmware 2.3.7): the hub sends the gas sensor's resistance in kOhm, the
+    // Bedroom (BME688), bathroom (BME680, off since firmware 2.3.7): the hub sends the gas sensor's resistance in kOhm, the
     // page shows it as an index 0..500, see gasIndex()
     { key: 'gas_kohm', name: 'Air quality (VOC)', unit: '/ 500', dec: 0, minSpan: 50, plain: true, gas: true,
       band: [0, 50], empty: [0, 100], bandText: 'lower is better, good up to 50' }
 ];
 var GAS = 6;                        // its index in SERIES
-var STUDY_COLS = [0, 1, 2, GAS];    // the study room's stored columns: index in SERIES
+var BATH_COLS = [0, 1, 2, GAS];    // the bathroom's stored columns: index in SERIES
 // Sensor-health checks (SYS_STATUS names, see MAV_SENSORS) that are EXPECTED to fail
 // on the current bench setup: name -> reason. They show grey with the reason, not red,
 // and do not count as failing. Remove an entry once the hardware is fitted.
@@ -305,40 +305,68 @@ function pickLiving(o) {
     return o.hub ? { src: 'hub', lr: o.hub } : { src: 'none', lr: undefined };
 }
 
-/* ---------- the study room node (RX140 + ESP-01S + BME680, publishes directly to the broker) ---------- */
+/* ---------- the bathroom node (RX140 + ESP-01S + BME680, publishes directly to the broker) ---------- */
 
-// <prefix>/study_room/state: {"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s",
+// <prefix>/bathroom/state: {"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s",
 //                             "env":{"ok":bool,"temp_c","humidity","pressure_hpa","diag"}} (no values when ok is false)
-function cleanStudy(m) {
+function cleanBath(m) {
     if (!isObj(m)) return null;
     var e = isObj(m.env) && m.env.ok === true ? m.env : {};
     var out = { fw: text(m.fw, 16), uptime_s: ranged(m.uptime_s, 0, 1e10), ts: ranged(m.ts, 1.6e9, 4e9),
-                rssi: ranged(m.rssi, -127, -1), period_s: ranged(m.period_s, 20, 3600), env: STUDY_COLS.map(function (i) {
+                rssi: ranged(m.rssi, -127, -1), period_s: ranged(m.period_s, 20, 3600), env: BATH_COLS.map(function (i) {
                     var k = SERIES[i].key, v = i === GAS ? gasValue(e[k]) : ranged(e[k], PLAUSIBLE[i][0], PLAUSIBLE[i][1]);
-                    if (e[k] !== undefined && e[k] !== null && v === null) warn('study_room/state.' + k, e[k]);
+                    if (e[k] !== undefined && e[k] !== null && v === null) warn('bathroom/state.' + k, e[k]);
                     return v;
                 }) };
-    if (m.ts !== undefined && m.ts !== null && out.ts === null) warn('study_room/state.ts', m.ts);
-    if (m.rssi !== undefined && m.rssi !== null && m.rssi !== 0 && out.rssi === null) warn('study_room/state.rssi', m.rssi);
-    if (m.uptime_s !== undefined && m.uptime_s !== null && out.uptime_s === null) warn('study_room/state.uptime_s', m.uptime_s);
+    if (m.ts !== undefined && m.ts !== null && out.ts === null) warn('bathroom/state.ts', m.ts);
+    if (m.rssi !== undefined && m.rssi !== null && m.rssi !== 0 && out.rssi === null) warn('bathroom/state.rssi', m.rssi);
+    if (m.uptime_s !== undefined && m.uptime_s !== null && out.uptime_s === null) warn('bathroom/state.uptime_s', m.uptime_s);
     return out;
 }
 
 // The node says how often it reports at least (period_s): two reports may get lost before it counts as offline
-function studyStaleS(n) { return n && n.period_s ? 2 * n.period_s + 60 : NODE_STALE_S; }
+function bathStaleS(n) { return n && n.period_s ? 2 * n.period_s + 60 : NODE_STALE_S; }
 
-// Online = a status other than 'offline' and a state that is not older than studyStaleS(). The node sleeps between
+// Online = a status other than 'offline' and a state that is not older than bathStaleS(). The node sleeps between
 // its reports and says goodbye first, so its status stays 'online' meanwhile.
 // Age: a report received live is as old as its arrival (right even with a wrong browser clock); a retained one can only
 // be dated by its ts (hub-synchronised clock), and without one its age is unknown.
-// o = { node: cleanStudy() + rx (receive time in ms, null = retained), status, nowS, nowMs } -> cleanStudy() fields + { online, age_s } | { online: false, age_s: null | s }
-function pickStudy(o) {
+// o = { node: cleanBath() + rx (receive time in ms, null = retained), status, nowS, nowMs } -> cleanBath() fields + { online, age_s } | { online: false, age_s: null | s }
+function pickBath(o) {
     var n = o.node;
     if (!n) return { online: false, age_s: null };
     var age = n.rx !== null ? Math.max(0, (o.nowMs - n.rx) / 1000) : n.ts !== null ? Math.max(0, o.nowS - n.ts) : null;
-    var sel = { online: o.status !== 'offline' && age !== null && age < studyStaleS(n), age_s: age };
+    var sel = { online: o.status !== 'offline' && age !== null && age < bathStaleS(n), age_s: age };
     if (sel.online) for (var k in n) if (k !== 'rx') sel[k] = n[k];
     return sel;
+}
+
+/* ---------- the study room node (BeagleBone Black with its own Linux, publishes directly to the broker) ---------- */
+
+// <prefix>/study_room/state: {"node","fw","uptime_s","ts","period_s","sys":{"slot":"A"|"B","cpu_pct","mem_pct","data_pct","net_mbit"}}
+// (cpu_pct: average since the last report; slot: which of the two installed systems runs)
+function cleanStudy(m) {
+    if (!isObj(m)) return null;
+    var y = isObj(m.sys) ? m.sys : {}, out = { fw: text(m.fw, 16), uptime_s: ranged(m.uptime_s, 0, 1e10), ts: ranged(m.ts, 1.6e9, 4e9),
+        period_s: ranged(m.period_s, 20, 3600), slot: y.slot === 'A' || y.slot === 'B' ? y.slot : null,
+        cpu_pct: ranged(y.cpu_pct, 0, 100), mem_pct: ranged(y.mem_pct, 0, 100), data_pct: ranged(y.data_pct, 0, 100), net_mbit: ranged(y.net_mbit, 1, 1000) };
+    ['cpu_pct', 'mem_pct', 'data_pct', 'net_mbit'].forEach(function (k) {
+        if (y[k] !== undefined && y[k] !== null && out[k] === null) warn('study_room/state.' + k, y[k]);
+    });
+    return out;
+}
+
+// The Study room tiles from pickBath() of a cleanStudy(): [[name, value, class, word]]
+function studyTiles(sel) {
+    var on = !!(sel && sel.online);
+    function t(name, v, word) { return [name, v === null ? 'N/A' : v, v === null ? 'na' : '', v === null ? 'not available' : word || '']; }
+    function pct(name, v, high) {
+        if (!on || v === null) return t(name, null);
+        return [name, fixed(v, 0) + ' %', v >= high ? 'lvl-fair' : 'lvl-good', v >= high ? 'High' : 'Normal'];
+    }
+    return [t('System', on && sel.fw ? sel.fw : null, on && sel.slot ? 'from slot ' + sel.slot : ''), pct('CPU load', on ? sel.cpu_pct : null, 90),
+        pct('Memory in use', on ? sel.mem_pct : null, 85), pct('Data partition', on ? sel.data_pct : null, 85),
+        t('Ethernet', on && sel.net_mbit !== null ? sel.net_mbit + ' Mbit/s' : null), t('Uptime', on && sel.uptime_s !== null ? bathUptime(sel) : null)];
 }
 
 function gasValue(v) { return ranged(v, 0.1, 10000); }
@@ -350,10 +378,10 @@ function gasValue(v) { return ranged(v, 0.1, 10000); }
 // of values after that ("Learning").
 var GAS_MIN = 60, GAS_RUN_IN = 3600, gasMemo = {};
 function gasStats(room) {
-    var study = room === 'study', m = gasMemo[room], n = study ? Object.keys(studyPoints).length : 0, src = study ? studyHist : sortedRows();
+    var bath = room === 'bathroom', m = gasMemo[room], n = bath ? Object.keys(bathPoints).length : 0, src = bath ? bathHist : sortedRows();
     if (!m || m.src !== src || m.n !== n) {
-        var from = nowS() - DAY, col = (study ? 3 : ROW_GAS) + 1, slot = {}, skip = [], prev = from, any = false;
-        (study ? studyRows() : src).forEach(function (r) {
+        var from = nowS() - DAY, col = (bath ? 3 : ROW_GAS) + 1, slot = {}, skip = [], prev = from, any = false;
+        (bath ? bathRows() : src).forEach(function (r) {
             if (r[0] < from || num(r[col]) === null) return;
             if (r[0] - prev >= GAS_RUN_IN) skip.push([r[0], r[0] + GAS_RUN_IN]);
             prev = r[0]; any = true;
@@ -391,18 +419,18 @@ function vocTile(on, v, room) {
 }
 
 // Uptime now = the last report plus its age (the node reports every few minutes)
-function studyUptime(sel) {
+function bathUptime(sel) {
     return sel && sel.uptime_s !== null ? duration(sel.uptime_s + (num(sel.age_s) || 0)) : 'N/A';
 }
 
-// The Study room tiles from pickStudy(): [[name, value, class, word]]; the climate is rated like the bedroom's
-function studyTiles(sel) {
+// The Bathroom tiles from pickBath(): [[name, value, class, word]]; the climate is rated like the bedroom's
+function bathTiles(sel) {
     var on = !!(sel && sel.online);
     return [0, 1, 2].map(function (i) {
         var v = on ? sel.env[i] : null, lv = level(i, v);
         return [SERIES[i].name, fmtVal(i, v), lv ? 'lvl-' + lv[0] : 'na', lv ? lv[1] : 'not available'];
-    }).concat(gasSeen('study') ? [vocTile(on, on ? sel.env[3] : null, 'study')] : [], [signalTile(on ? sel.rssi : null, true),
-        ['Uptime', studyUptime(on ? sel : null)]]);
+    }).concat(gasSeen('bathroom') ? [vocTile(on, on ? sel.env[3] : null, 'bathroom')] : [], [signalTile(on ? sel.rssi : null, true),
+        ['Uptime', bathUptime(on ? sel : null)]]);
 }
 
 // Living room "Gas (MQ-2)" tile from a cleaned living_room object (gas fields may be missing: N/A)
@@ -452,7 +480,7 @@ function prune() {
     var cut = nowS() - keepS - histStep;
     for (var k in points) if (+k < cut) delete points[k];
     for (var h in hist) if (+h < cut) delete hist[h];
-    for (var s in studyPoints) if (+s < cut) delete studyPoints[s];
+    for (var s in bathPoints) if (+s < cut) delete bathPoints[s];
     rows = null;
 }
 
@@ -605,26 +633,26 @@ function setHistory(h) {
     prune();
 }
 
-// Study room: the node stores its own 24 h (in its flash, so a power cut does not lose them) and publishes them retained on
-// <prefix>/study_room/history, same format as the hub's: the broker still has them while the node is unplugged. Every
+// Bathroom: the node stores its own 24 h (in its flash, so a power cut does not lose them) and publishes them retained on
+// <prefix>/bathroom/history, same format as the hub's: the broker still has them while the node is unplugged. Every
 // message is complete and replaces the previous one. In between, the live reports are added.
-var studyPoints = {}, studyHist = { step: 300, slots: {} };   // slot start (s) -> values in the order of STUDY_COLS
-function setStudyHistory(h) {
+var bathPoints = {}, bathHist = { step: 300, slots: {} };   // slot start (s) -> values in the order of BATH_COLS
+function setBathHistory(h) {
     var r = parseHistory(h), out = {};
     if (!r) return;
     for (var b in r.slots) {
         var v = r.slots[b].slice(0, 3).concat(r.slots[b][ROW_GAS]);
         if (v.some(function (x) { return x !== null; })) out[b] = v;
     }
-    studyHist = { step: r.step, slots: out };
+    bathHist = { step: r.step, slots: out };
 }
-// node = cleanStudy(); a retained report without a time may be old: shown, but not charted
-function addStudyPoint(node, retained) {
+// node = cleanBath(); a retained report without a time may be old: shown, but not charted
+function addBathPoint(node, retained) {
     var ts = node.ts !== null ? node.ts : retained ? null : nowS();
     if (ts === null || ts > nowS() + 600 || !node.env.some(function (v) { return v !== null; })) return;
-    studyPoints[Math.floor(ts / BUCKET) * BUCKET] = node.env.slice(0, 4);
+    bathPoints[Math.floor(ts / BUCKET) * BUCKET] = node.env.slice(0, 4);
 }
-function studyRows() { return mergeRows(rowsOf(studyPoints), studyHist.slots, studyHist.step); }
+function bathRows() { return mergeRows(rowsOf(bathPoints), bathHist.slots, bathHist.step); }
 
 // Chart data for the plants: the lines of the plants with at least one
 // reading at or after x0 (others are left out), and every time any of them
@@ -749,21 +777,21 @@ function applyLiving(force) {
     return true;
 }
 
-var nodeStudy = null, studyStatus = null, studySel = { online: false, age_s: null }, studyKey = '';
+var nodeBath = null, bathStatus = null, bathSel = { online: false, age_s: null }, bathKey = '';
 
-// Study room card: the node publishes on its own; offline on its last will or after studyStaleS() without a state
-function applyStudy(force) {
-    var sel = pickStudy({ node: nodeStudy, status: studyStatus, nowS: nowS(), nowMs: Date.now() });
-    var t = studyTiles(sel), key = JSON.stringify([sel.online, nodeStudy && nodeStudy.rx, t]);
-    var age = document.getElementById('study-age');
+// Bathroom card: the node publishes on its own; offline on its last will or after bathStaleS() without a state
+function applyBath(force) {
+    var sel = pickBath({ node: nodeBath, status: bathStatus, nowS: nowS(), nowMs: Date.now() });
+    var t = bathTiles(sel), key = JSON.stringify([sel.online, nodeBath && nodeBath.rx, t]);
+    var age = document.getElementById('bathroom-age');
     if (age) age.textContent = sel.age_s === null ? '' : 'updated ' + agoText(sel.age_s);
-    if (!force && key === studyKey) return false;
-    studyKey = key; studySel = sel;
-    var el = document.getElementById('study');
-    if (el) el.innerHTML = tiles(linked(t, ['study/temperature', 'study/humidity', 'study/pressure'].concat(gasReady('study') ? ['study/voc'] : [])));
-    setBadge('badge-study', sel.online);
-    var note = document.getElementById('study-gas-note');
-    if (note) note.hidden = !gasSeen('study');
+    if (!force && key === bathKey) return false;
+    bathKey = key; bathSel = sel;
+    var el = document.getElementById('bathroom');
+    if (el) el.innerHTML = tiles(linked(t, ['bathroom/temperature', 'bathroom/humidity', 'bathroom/pressure'].concat(gasReady('bathroom') ? ['bathroom/voc'] : [])));
+    setBadge('badge-bathroom', sel.online);
+    var note = document.getElementById('bathroom-gas-note');
+    if (note) note.hidden = !gasSeen('bathroom');
     renderMesh();
     return true;
 }
@@ -1147,6 +1175,22 @@ function renderRoverCharts() {
         statusStrip('health', 'Healthy', 'Unhealthy') + '</section>';
 }
 
+var nodeStudy = null, studyStatus = null, studySel = { online: false, age_s: null }, studyKey = '';
+
+// Study room card: online and offline by the same rules as the bathroom node
+function applyStudy(force) {
+    var sel = pickBath({ node: nodeStudy, status: studyStatus, nowS: nowS(), nowMs: Date.now() });
+    var t = studyTiles(sel), key = JSON.stringify([sel.online, nodeStudy && nodeStudy.rx, t]);
+    var age = document.getElementById('study-age');
+    if (age) age.textContent = sel.age_s === null ? '' : 'updated ' + agoText(sel.age_s);
+    if (!force && key === studyKey) return;
+    studyKey = key; studySel = sel;
+    var el = document.getElementById('study');
+    if (el) el.innerHTML = tiles(t);
+    setBadge('badge-study', sel.online);
+    renderMesh();
+}
+
 /* ---------- Dashboard tab: mesh topology of the home network ---------- */
 
 // The rooms of the house. A node goes into a room by its 'room' id in MESH_NODES
@@ -1169,7 +1213,8 @@ function roomName(id) {
 var MESH_NODES = [
     { id: 'hub', name: 'Home Hub', chip: 'ESP32-C6', hw: 'ESP32-C6 · BME688 + SCD40', room: 'bedroom', icon: '📶' },
     { id: 'living', name: 'Plant node', chip: 'nRF54L15', hw: 'nRF54L15 · light + soil + MQ-2 gas sensors', room: 'living', icon: '🌿' },
-    { id: 'study', name: 'Study room node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · BME680 climate sensor', room: 'study', icon: '📚' },
+    { id: 'bathroom', name: 'Bathroom node', chip: 'RX140', hw: 'Renesas RX140 + ESP-01S Wi-Fi · BME680 climate sensor', room: 'bathroom', icon: '🛁' },
+    { id: 'study', name: 'Study room node', chip: 'AM335x', hw: 'BeagleBone Black · own Yocto Linux', room: 'study', icon: '📚' },
     { id: 'rover', name: 'Drone/Rover', chip: 'i.MX 8M Plus', hw: 'NXP i.MX 8M Plus · Linux on the A53s', room: 'workshop', icon: '🚁' },
     { id: 'm7', name: 'Flight controller', chip: 'M7', hw: 'Cortex-M7 of the i.MX 8M Plus · ArduPilot', room: 'workshop', icon: '🛩️' },
     { id: 'broker', name: 'MQTT broker', chip: 'internet', hw: 'broker.hivemq.com · this page’s uplink', room: null, icon: '☁️' }
@@ -1177,7 +1222,8 @@ var MESH_NODES = [
 var MESH_LINKS = [
     { id: 'hub-living', a: 'hub', b: 'living', type: 'ble' },
     { id: 'living-broker', a: 'living', b: 'broker', type: 'mqtt' },   // only drawn while the Wi-Fi node publishes itself
-    { id: 'study-broker', a: 'study', b: 'broker', type: 'mqtt' },   // Wi-Fi (ESP-01S) -> MQTT/TLS, no hub involved
+    { id: 'bathroom-broker', a: 'bathroom', b: 'broker', type: 'mqtt' },   // Wi-Fi (ESP-01S) -> MQTT/TLS, no hub involved
+    { id: 'study-broker', a: 'study', b: 'broker', type: 'mqtt' },   // Ethernet -> MQTT/TLS
     { id: 'rover-hub', a: 'rover', b: 'hub', type: 'wifi' },
     { id: 'rover-m7', a: 'rover', b: 'm7', type: 'rpmsg' },
     { id: 'hub-broker', a: 'hub', b: 'broker', type: 'mqtt' },
@@ -1202,11 +1248,11 @@ function meshLayout(kind) {
         roof: [[12, 205], [180, 122], [348, 205]], chimney: [258, 130, 24, 60],
         body: [28, 205, 304, 495],
         rooms: { bedroom: [28, 205, 204, 140, 'tl'], bathroom: [232, 205, 100, 140, 'bl'],
-                 living: [28, 345, 152, 180, 'bl'], study: [180, 345, 152, 180, 'tr'],
+                 living: [28, 345, 152, 180, 'bl'], study: [180, 345, 152, 180, 'br'],
                  workshop: [28, 525, 304, 175, 'bl'] },
         nodes: { hub: [180, 275, 'left'], living: [104, 425, 'below'], rover: [300, 575, 'left'],
-                 m7: [300, 655, 'left'], broker: [290, 60, 'left'], study: [266, 425, 'below'] },
-        bend: { 'rover-broker': [400, 300], 'living-broker': [215, 420], 'rover-hub': [165, 560] }, at: { 'rover-hub': 0.4, 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.28, 'study-broker': 0.36 }
+                 m7: [300, 655, 'left'], broker: [290, 60, 'left'], bathroom: [282, 246, 'below'], study: [266, 425, 'below'] },
+        bend: { 'study-broker': [158, 250], 'rover-broker': [400, 300], 'living-broker': [215, 420], 'rover-hub': [165, 560] }, at: { 'rover-hub': 0.33, 'hub-living': 0.62, 'rover-broker': 0.85, 'living-broker': 0.28, 'study-broker': 0.13, 'bathroom-broker': 0.24 }
     };
     return {
         w: 680, h: 490, r: 24,
@@ -1216,8 +1262,8 @@ function meshLayout(kind) {
                  bathroom: [36, 320, 110, 155, 'bl'], study: [146, 320, 110, 155, 'bl'],
                  workshop: [256, 320, 264, 155, 'bl'] },
         nodes: { hub: [128, 228, 'below'], living: [345, 225, 'right'], rover: [320, 368, 'below'],
-                 m7: [450, 400, 'below'], broker: [610, 98, 'above'], study: [201, 385, 'below'] },
-        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300], 'study-broker': [455, 310] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55, 'study-broker': 0.5 }
+                 m7: [450, 400, 'below'], broker: [610, 98, 'above'], bathroom: [91, 385, 'below'], study: [201, 385, 'below'] },
+        bend: { 'hub-broker': [260, 60], 'rover-broker': [575, 300], 'study-broker': [455, 310], 'bathroom-broker': [250, 180] }, at: { 'rover-broker': 0.6, 'living-broker': 0.55, 'study-broker': 0.5, 'bathroom-broker': 0.7 }
     };
 }
 
@@ -1263,7 +1309,8 @@ function meshModel(o) {
     var viaWifi = o.livingSrc === 'wifi';   // the plant node's own Wi-Fi/MQTT data, not the hub's BLE copy
     var livOn = (viaWifi || hubOn) && !!(lr && lr.online), roverDirect = !!o.roverDirect, roverHub = hubOn && !!o.roverViaHub;
     var roverOn = roverDirect || roverHub, brokerOn = !!o.brokerUp;
-    var st = o.study && o.study.online ? o.study : null, sm = studyTiles(st);
+    var st = o.bath && o.bath.online ? o.bath : null, sm = bathTiles(st);
+    var bb = o.study && o.study.online ? o.study : null, bt = studyTiles(bb);
     var bleRssi = lr ? ranged(lr.rssi, -127, -1) : null, hubRssi = ranged(h.rssi, -150, 0);
     function pct(v) { v = ranged(v, 0, 100); return v === null ? 'N/A' : fixed(v, 0) + ' %'; }
     var plants = [];
@@ -1286,15 +1333,16 @@ function meshModel(o) {
               ['Pressure', fmtVal(2, env[2])]].concat(gasSeen('bedroom') ? [['Air quality', vocTile(true, env[ROW_GAS], 'bedroom')[1]]] : [], [['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)],
               ['Uptime', ranged(h.uptime_s, 0, 1e10) === null ? 'N/A' : duration(h.uptime_s)]]),
         living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], [viaWifi ? 'Wi-Fi signal' : 'BLE signal', dBm(livOn ? bleRssi : null)]]),
-        study: [['Temperature', sm[0][1]], ['Humidity', sm[1][1]], ['Pressure', sm[2][1]]].concat(gasSeen('study') ? [['Air quality', sm[3][1]]] : [], [['Wi-Fi signal', dBm(st ? st.rssi : null)], ['Uptime', studyUptime(st)]]),
+        bathroom: [['Temperature', sm[0][1]], ['Humidity', sm[1][1]], ['Pressure', sm[2][1]]].concat(gasSeen('bathroom') ? [['Air quality', sm[3][1]]] : [], [['Wi-Fi signal', dBm(st ? st.rssi : null)], ['Uptime', bathUptime(st)]]),
+        study: bt.map(function (t) { return [t[0], t[1]]; }),
         rover: [['M7', tiles['Flight controller (M7)']], ['Health', tiles['Sensor health']], ['Battery', tiles['Battery voltage']],
                 ['GPS', tiles['GPS fix']], ['CPU', tiles['CPU temperature']], ['Wi-Fi signal', tiles['Wi-Fi signal']]],
         m7: [['State', fc.word], ['Last data', fc.data], ['Health', tiles['Sensor health']]],
         broker: [['This page', brokerOn ? 'Connected (WSS)' : 'Not connected'], ['Hub uplink', hubOn ? 'MQTT over TLS' : 'Offline'],
                  ['Last state', age === null ? 'none yet' : age < 2 ? 'just now' : age < 120 ? Math.round(age) + ' s ago' : duration(age) + ' ago']]
     };
-    var online = { hub: hubOn, living: livOn, study: !!st, rover: roverOn, m7: fc.running, broker: brokerOn };
-    var out = { nodes: {}, links: {}, dash: dashModel(o, { hub: hubOn, living: livOn, study: st, rover: roverOn, tiles: roverGroups(rv), viaWifi: viaWifi }) };
+    var online = { hub: hubOn, living: livOn, bathroom: !!st, study: !!bb, rover: roverOn, m7: fc.running, broker: brokerOn };
+    var out = { nodes: {}, links: {}, dash: dashModel(o, { hub: hubOn, living: livOn, bath: st, study: bb, rover: roverOn, tiles: roverGroups(rv), viaWifi: viaWifi }) };
     MESH_NODES.forEach(function (n) {
         var on = online[n.id];
         var word = n.id === 'broker' ? (on ? 'connected' : 'not connected') : n.id === 'm7' ? fc.status : on ? 'online' : 'offline';
@@ -1305,7 +1353,8 @@ function meshModel(o) {
     var lk = {
         'hub-living': [livOn && !viaWifi, 'BLE' + (livOn && !viaWifi && bleRssi !== null ? ' · ' + bleRssi + ' dBm' : '')],
         'living-broker': [livOn && viaWifi, 'MQTT' + (livOn && viaWifi && bleRssi !== null ? ' · Wi-Fi ' + bleRssi + ' dBm' : '')],
-        'study-broker': [!!st, 'MQTT' + (st && st.rssi !== null ? ' · Wi-Fi ' + st.rssi + ' dBm' : '')],
+        'bathroom-broker': [!!st, 'MQTT' + (st && st.rssi !== null ? ' · Wi-Fi ' + st.rssi + ' dBm' : '')],
+        'study-broker': [!!bb, 'MQTT · Ethernet'],
         'rover-hub': [roverHub, 'Wi-Fi' + (roverHub && wifi !== null ? ' · ' + fixed(wifi, 0) + ' dBm' : '')],
         'rover-m7': [fc.running, 'RPMsg'],
         'hub-broker': [hubOn, 'MQTT' + (hubOn && hubRssi !== null ? ' · Wi-Fi ' + hubRssi + ' dBm' : '')],
@@ -1324,7 +1373,7 @@ function meshModel(o) {
 // The columns from the page's current data (no DOM). o: like meshModel(); on: what it found out about the nodes.
 // -> [{ id, tab, icon, name, hw, online, rows: [{ k, v, lvl, word, list }] }]
 function dashModel(o, on) {
-    var env = o.env || blank(), h = o.hub || {}, lr = o.lr || null, st = on.study;
+    var env = o.env || blank(), h = o.hub || {}, lr = o.lr || null, st = on.bath;
     function row(k, v, lv, list) { return { k: k, v: v, lvl: v !== 'N/A' && lv ? lv[0] : null, word: v !== 'N/A' && lv ? lv[1] : '', list: list || null }; }
     function room(k, i, v, list) { return row(k, fmtVal(i, v), level(i, v), list); }
     function tile(t, k, list) { return row(k || t[0], t[1], /^lvl-/.test(t[2]) ? [t[2].slice(4), t[3] && t[3].length < 14 ? t[3] : ''] : null, list); }
@@ -1342,10 +1391,12 @@ function dashModel(o, on) {
                 [tile(signalTile(on.hub ? h.rssi : null, true)), up(on.hub ? h.uptime_s : null)]) },
         { id: 'living', tab: 'living', icon: '🛋️', name: 'Living room', hw: 'Plant node · nRF54L15', online: on.living, rows:
             living.concat([tile(gasTile(on.living ? lr : null)), tile(signalTile(on.living ? lr.rssi : null, on.viaWifi), on.viaWifi ? null : 'Bluetooth')]) },
-        { id: 'study', tab: 'study', icon: '📚', name: 'Study room', hw: 'Climate node · RX140', online: !!st, rows: [
-            room('Temperature', 0, st ? st.env[0] : null, 'study/temperature'), room('Humidity', 1, st ? st.env[1] : null, 'study/humidity'),
-            room('Pressure', 2, st ? st.env[2] : null, 'study/pressure')].concat(gasSeen('study') ? [tile(vocTile(!!st, st ? st.env[3] : null, 'study'), null, gasReady('study') ? 'study/voc' : undefined)] : [], [tile(signalTile(st ? st.rssi : null, true)),
-            row('Uptime', studyUptime(st))]) },
+        { id: 'bathroom', tab: 'bathroom', icon: '🛁', name: 'Bathroom', hw: 'Climate node · RX140', online: !!st, rows: [
+            room('Temperature', 0, st ? st.env[0] : null, 'bathroom/temperature'), room('Humidity', 1, st ? st.env[1] : null, 'bathroom/humidity'),
+            room('Pressure', 2, st ? st.env[2] : null, 'bathroom/pressure')].concat(gasSeen('bathroom') ? [tile(vocTile(!!st, st ? st.env[3] : null, 'bathroom'), null, gasReady('bathroom') ? 'bathroom/voc' : undefined)] : [], [tile(signalTile(st ? st.rssi : null, true)),
+            row('Uptime', bathUptime(st))]) },
+        { id: 'study', tab: 'study', icon: '📚', name: 'Study room', hw: 'Linux node · BeagleBone Black', online: !!on.study,
+            rows: studyTiles(on.study).map(function (x) { return tile(x); }) },
         { id: 'rover', tab: 'rover', icon: '🚁', name: 'Drone/Rover', hw: 'Linux + ArduPilot · i.MX 8M Plus', online: on.rover, rows: [
             tile(t['Flight controller (M7)'], 'Flight controller', 'rover/flight-controller'), tile(t['Sensor health'], null, 'rover/sensor-health'),
             tile(t['Battery voltage'], 'Battery'), tile(t['CPU temperature']), tile(t['Wi-Fi signal']), tile(t['Uptime'])] }
@@ -1438,7 +1489,7 @@ function hubLive() {
 
 function currentMesh() {
     var r = currentRover();
-    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: livingSel.lr, livingSrc: livingSel.src, study: studySel,
+    return meshModel({ hubLive: hubLive(), brokerUp: brokerUp, env: latest, hub: lastState.hub, lr: livingSel.lr, livingSrc: livingSel.src, bath: bathSel, study: studySel,
         rover: r, roverDirect: !!(directRover && directRover.online), roverViaHub: !!(hubRover && hubRover.online),
         age: lastMsg ? Math.max(0, (Date.now() - lastMsg) / 1000) : null });
 }
@@ -1568,7 +1619,7 @@ function initMesh() {
     renderMesh();
 }
 
-var TABS = ['dashboard', 'bedroom', 'living', 'study', 'rover'];   // the first one is the start page
+var TABS = ['dashboard', 'bedroom', 'living', 'bathroom', 'study', 'rover'];   // the first one is the start page
 
 function showTab(name) {
     TABS.forEach(function (k) {
@@ -1632,14 +1683,14 @@ function marker(k, x, y, r, cls) {
 }
 
 function buildCharts() {
-    // id: suffix of the element ids; i: index into SERIES; the study room has the bedroom's first three and its gas sensor, with its own data (col: column of its rows)
+    // id: suffix of the element ids; i: index into SERIES; the bathroom has the bedroom's first three and its gas sensor, with its own data (col: column of its rows)
     // bedroom: temperature, humidity, pressure, CO₂, gas; living room: light, soil
-    var own = [0, 1, 2, 3, GAS, 4, 5].map(function (i) { return { id: String(i), i: i, col: i === GAS ? ROW_GAS : i, study: false }; });
-    var defs = own.concat(STUDY_COLS.map(function (i, k) { return { id: 'S' + k, i: i, col: k, study: true }; }));
+    var own = [0, 1, 2, 3, GAS, 4, 5].map(function (i) { return { id: String(i), i: i, col: i === GAS ? ROW_GAS : i, bath: false }; });
+    var defs = own.concat(BATH_COLS.map(function (i, k) { return { id: 'S' + k, i: i, col: k, bath: true }; }));
     var html = defs.map(function (d) {
         var s = SERIES[d.i], i = d.id;
         return '<section class="live-card chart-card' + (s.multi ? ' chart-wide' : '') + '">' +
-            '<div class="chart-head"><h3>' + (s.multi ? esc(s.name) : listLink((d.study ? 'study/' : i === '4' ? 'living/' : 'bedroom/') + (d.i === GAS ? 'voc' : LIST_KEYS[d.i]), s.name)) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
+            '<div class="chart-head"><h3>' + (s.multi ? esc(s.name) : listLink((d.bath ? 'bathroom/' : i === '4' ? 'living/' : 'bedroom/') + (d.i === GAS ? 'voc' : LIST_KEYS[d.i]), s.name)) + '</h3><div class="chart-now na" id="now' + i + '">N/A</div></div>' +
             '<p class="chart-meta" id="meta' + i + '">&nbsp;</p>' +
             '<div class="chart' + (s.multi ? ' chart-multi' : '') + '" id="chart' + i + '" tabindex="0" role="img" aria-label="' + esc(s.name) + ', last 24 hours">' +
             '<svg aria-hidden="true"></svg><div class="chart-tip" hidden></div></div>' +
@@ -1648,10 +1699,10 @@ function buildCharts() {
     // room values under the Bedroom tab, light and soil under the Living room tab
     document.getElementById('charts-bedroom').innerHTML = html.slice(0, 5).join('');
     document.getElementById('charts-living').innerHTML = html.slice(5, own.length).join('');
-    document.getElementById('charts-study').innerHTML = html.slice(own.length).join('');
+    document.getElementById('charts-bathroom').innerHTML = html.slice(own.length).join('');
     defs.forEach(function (d) {
         var s = SERIES[d.i], i = d.id, el = document.getElementById('chart' + i);
-        var c = { i: d.i, col: d.col, id: d.id, study: d.study, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),
+        var c = { i: d.i, col: d.col, id: d.id, bath: d.bath, el: el, svg: el.querySelector('svg'), tip: el.querySelector('.chart-tip'),
                   data: [], active: null, x: null, y: null, hl: null, hidden: {}, lines: [], legendKey: '' };
         charts.push(c);
         el.addEventListener('pointerdown', function (ev) { point(c, ev); });
@@ -1763,7 +1814,7 @@ function yDomain(s, vs, bands) {
 }
 
 function draw(c) {
-    var room = c.study ? 'study' : 'bedroom';
+    var room = c.bath ? 'bathroom' : 'bedroom';
     if (c.i === GAS) c.el.parentNode.hidden = !gasReady(room);
     var s = SERIES[c.i], W = c.el.clientWidth, H = c.el.clientHeight;
     if (!W || !H) return;
@@ -1806,8 +1857,8 @@ function draw(c) {
     } else {
         // light: living room online but the sensor N/A now: the old zeros are not shown
         var noLight = s.key === 'lux' && living.online && latest[4] === null;
-        var cur = c.study ? (studySel.online && studySel.env ? studySel.env[c.col] : null) : latest[c.col];
-        c.data = noLight ? [] : (c.study ? studyRows() : sortedRows()).filter(function (r) { return r[0] >= x0 && r[0] <= now && num(r[c.col + 1]) !== null; })
+        var cur = c.bath ? (bathSel.online && bathSel.env ? bathSel.env[c.col] : null) : latest[c.col];
+        c.data = noLight ? [] : (c.bath ? bathRows() : sortedRows()).filter(function (r) { return r[0] >= x0 && r[0] <= now && num(r[c.col + 1]) !== null; })
             .map(function (r) { return [r[0], r[c.col + 1]]; });
         if (c.i === GAS) {
             c.data = c.data.map(function (d) { return [d[0], gasIndex(room, d[1], d[0])]; }).filter(function (d) { return d[1] !== null; });
@@ -1977,7 +2028,8 @@ function showStatus() {
     // the Drone/Rover tab goes N/A by itself (it can also be live on its own topic)
     var stale = hubOnline === false || (age !== null && !live);
     if (applyLiving(false)) drawCharts();   // the Wi-Fi node went stale / came back
-    if (applyStudy(false)) drawCharts();
+    if (applyBath(false)) drawCharts();
+    applyStudy(false);
     var wifiLiv = livingSel.src === 'wifi';
     ['bedroom', 'living'].forEach(function (k) {
         var p = document.getElementById('panel-' + k);
@@ -2004,13 +2056,13 @@ function showStatus() {
 /* ---------- /live/values: the last 24 h of one sensor as a list ---------- */
 
 var LIST_KEYS = ['temperature', 'humidity', 'pressure', 'co2', 'light'];   // by index in SERIES
-var LIST_ROOMS = [{ id: 'bedroom', name: 'Bedroom' }, { id: 'living', name: 'Living room' }, { id: 'study', name: 'Study room' }, { id: 'rover', name: 'Drone/Rover' }];
+var LIST_ROOMS = [{ id: 'bedroom', name: 'Bedroom' }, { id: 'living', name: 'Living room' }, { id: 'bathroom', name: 'Bathroom' }, { id: 'rover', name: 'Drone/Rover' }];
 // id: the page's #hash; i: column of the stored rows; strip: key of the rover's status history
 var LISTS = [0, 1, 2, 3].map(function (i) { return { id: 'bedroom/' + LIST_KEYS[i], room: 'bedroom', name: SERIES[i].name, i: i }; })
     .concat([{ id: 'bedroom/voc', room: 'bedroom', name: SERIES[GAS].name, i: ROW_GAS, gas: true }, { id: 'living/light', room: 'living', name: 'Light', i: 4 }],
         PLANTS.map(function (p, k) { return { id: 'living/soil-' + (k + 1), room: 'living', name: p.name, long: p.name + ' soil moisture', i: NB + k }; }),
-        [0, 1, 2].map(function (i) { return { id: 'study/' + LIST_KEYS[i], room: 'study', name: SERIES[i].name, i: i }; }),
-        [{ id: 'study/voc', room: 'study', name: SERIES[GAS].name, i: 3, gas: true }],
+        [0, 1, 2].map(function (i) { return { id: 'bathroom/' + LIST_KEYS[i], room: 'bathroom', name: SERIES[i].name, i: i }; }),
+        [{ id: 'bathroom/voc', room: 'bathroom', name: SERIES[GAS].name, i: 3, gas: true }],
         [{ id: 'rover/flight-controller', room: 'rover', name: 'Flight controller', strip: 'm7', words: ['Not responding', 'Responding'] },
          { id: 'rover/sensor-health', room: 'rover', name: 'Sensor health', strip: 'health', words: ['Unhealthy', 'Healthy'] }]);
 
@@ -2027,7 +2079,7 @@ function listRows(def, now) {
         var rh = roverHist, str = (rh && rh[def.strip]) || '';
         for (var j = 0; j < str.length; j++) if (str.charAt(j) !== '-') put(rh.end - (str.length - 1 - j) * rh.step, +str.charAt(j));
     } else {
-        var study = def.room === 'study', slots = study ? studyHist.slots : hist, pts = study ? studyPoints : points;
+        var bath = def.room === 'bathroom', slots = bath ? bathHist.slots : hist, pts = bath ? bathPoints : points;
         for (var b in slots) put(+b, slots[b][i]);
         for (var p in pts) {
             if (pts[p][i] === null || pts[p][i] === undefined) continue;
@@ -2150,7 +2202,7 @@ function startList() {
     try { client = mqtt.connect(BROKER, { clean: true, reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 30 }); }
     catch (err) { warn('mqtt', err && err.message); listGot = true; renderList(); return; }
     client.on('connect', function () {
-        client.subscribe([PREFIX + '/state', PREFIX + '/history/+', PREFIX + '/rover/history', PREFIX + '/study_room/state', PREFIX + '/study_room/history']);
+        client.subscribe([PREFIX + '/state', PREFIX + '/history/+', PREFIX + '/rover/history', PREFIX + '/bathroom/state', PREFIX + '/bathroom/history']);
         // the retained messages come at once: what is missing after that does not exist
         setTimeout(function () { listGot = true; renderList(); }, 4000);
     });
@@ -2160,8 +2212,8 @@ function startList() {
             if (payload.length > MAX_PAYLOAD) { warn('payload', 'too large on ' + topic); return; }
             if (!payload.length) return;
             var msg = JSON.parse(payload.toString()), kept = !!(packet && packet.retain);
-            if (topic === PREFIX + '/study_room/state') { var n = cleanStudy(msg); if (n) addStudyPoint(n, kept); }
-            else if (topic === PREFIX + '/study_room/history') setStudyHistory(msg);
+            if (topic === PREFIX + '/bathroom/state') { var n = cleanBath(msg); if (n) addBathPoint(n, kept); }
+            else if (topic === PREFIX + '/bathroom/history') setBathHistory(msg);
             else if (topic === PREFIX + '/rover/history') setRoverHistory(msg, true);
             else if (topic === PREFIX + '/state') {
                 var st = cleanState(msg), ts = st ? stamp(st, kept) : null, lr = st && st.living_room;
@@ -2195,6 +2247,7 @@ function start() {
     loadStore();
     cachedView = loadLast();
     render(cachedView ? cachedView.s : {});   // last known readings at once, marked "cached"
+    applyBath(true);
     applyStudy(true);
     buildCharts();
     drawCharts();
@@ -2209,17 +2262,22 @@ function start() {
         client.subscribe([PREFIX + '/history', PREFIX + '/history/+',
                           PREFIX + '/rover/state', PREFIX + '/rover/history', PREFIX + '/rover/ros',
                           PREFIX + '/living_room/state', PREFIX + '/living_room/status',
-                          PREFIX + '/study_room/state', PREFIX + '/study_room/status', PREFIX + '/study_room/history']);
+                          PREFIX + '/bathroom/state', PREFIX + '/bathroom/status', PREFIX + '/bathroom/history',
+                          PREFIX + '/study_room/state', PREFIX + '/study_room/status']);
     });
     client.on('message', function (topic, payload, packet) {
         if (topic === PREFIX + '/living_room/status') {
             if (payload.length <= 32) nodeStatus = cleanNodeStatus(payload); else warn('living_room/status', 'too long');
             applyLiving(false);
-        } else if (topic === PREFIX + '/study_room/status') {
+        } else if (topic === PREFIX + '/bathroom/status') {
             if (payload.length <= 32) {
                 var bs = String(payload).trim();
-                if (bs === 'online' || bs === 'offline') studyStatus = bs; else warn('study_room/status', bs.slice(0, 20));
-            } else warn('study_room/status', 'too long');
+                if (bs === 'online' || bs === 'offline') bathStatus = bs; else warn('bathroom/status', bs.slice(0, 20));
+            } else warn('bathroom/status', 'too long');
+            applyBath(false);
+        } else if (topic === PREFIX + '/study_room/status') {
+            var ss = payload.length <= 32 ? String(payload).trim() : '';
+            if (ss === 'online' || ss === 'offline') studyStatus = ss; else warn('study_room/status', ss.slice(0, 20));
             applyStudy(false);
         } else if (topic === PREFIX + '/status') {
             // After a restart the broker can deliver the old connection's last
@@ -2239,12 +2297,16 @@ function start() {
                     var nd = cleanNode(msg);
                     if (nd) { nd.rx = Date.now(); nodeLiving = nd; } else warn('living_room/state', 'invalid payload');
                     applyLiving(false);
+                } else if (topic === PREFIX + '/bathroom/state') {
+                    var nb = cleanBath(msg);
+                    if (nb) { nb.rx = packet && packet.retain ? null : Date.now(); nodeBath = nb; addBathPoint(nb, packet && packet.retain); } else warn('bathroom/state', 'invalid payload');
+                    applyBath(false);
                 } else if (topic === PREFIX + '/study_room/state') {
-                    var nb = cleanStudy(msg);
-                    if (nb) { nb.rx = packet && packet.retain ? null : Date.now(); nodeStudy = nb; addStudyPoint(nb, packet && packet.retain); } else warn('study_room/state', 'invalid payload');
+                    var ny = cleanStudy(msg);
+                    if (ny) { ny.rx = packet && packet.retain ? null : Date.now(); nodeStudy = ny; } else warn('study_room/state', 'invalid payload');
                     applyStudy(false);
-                } else if (topic === PREFIX + '/study_room/history') {
-                    setStudyHistory(msg);
+                } else if (topic === PREFIX + '/bathroom/history') {
+                    setBathHistory(msg);
                 } else if (topic === PREFIX + '/rover/state') {
                     directRover = cleanRover(msg) || directRover;
                     renderRover(); showStatus();
@@ -2291,10 +2353,10 @@ function start() {
 // In a browser: run. Under Node (tests/live.test.js): export the pure functions.
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, ROW_GAS: ROW_GAS, gasSeen: gasSeen, gasReady: gasReady, gasStats: gasStats, gasIndex: gasIndex, vocTile: vocTile, GAP: GAP, moist: moist, plantLevel: plantLevel,
-        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, gasTile: gasTile, pickStudy: pickStudy, studyTiles: studyTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
+        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, studyTiles: studyTiles, cleanBath: cleanBath, gasTile: gasTile, pickBath: pickBath, bathTiles: bathTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
-        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setStudyHistory: setStudyHistory, addStudyPoint: addStudyPoint, studyRows: studyRows, addPoint: addPoint, LISTS: LISTS, listRows: listRows, listRuns: listRuns, listValue: listValue, TABS: TABS,
+        statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setBathHistory: setBathHistory, addBathPoint: addBathPoint, bathRows: bathRows, addPoint: addPoint, LISTS: LISTS, listRows: listRows, listRuns: listRuns, listValue: listValue, TABS: TABS,
         getSkew: function () { return skew; }, setSkew: function (v) { skew = v; },
         MESH_NODES: MESH_NODES, MESH_LINKS: MESH_LINKS, meshLayout: meshLayout, meshPoint: meshPoint, meshModel: meshModel,
         m7Status: m7Status, healthTile: healthTile, EXPECTED_BENCH_FAILS: EXPECTED_BENCH_FAILS, ROOMS: ROOMS, roomName: roomName, meshRooms: meshRooms, roomText: roomText, meshWalls: meshWalls };

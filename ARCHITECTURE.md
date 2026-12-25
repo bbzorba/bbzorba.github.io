@@ -183,7 +183,7 @@ and its range is set for that.
 
 The Dashboard tab also draws the home network as an SVG "mesh topology" (house
 with Bedroom, Living room, Study room, Bathroom and Workshop; hub, plant
-node, study room node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
+node, bathroom node, study room node, Drone/Rover node, its flight controller (Cortex-M7) and the MQTT
 broker, with Wi-Fi, BLE, RPMsg and MQTT links). It uses only the data the
 page already has (`meshModel()` in `static/live.js`, no extra topics);
 hovering, focusing or tapping a node shows its current readings.
@@ -198,7 +198,7 @@ A value's name opens `/live/values/#<room>/<sensor>` (`templates/live_values.htm
 `startList()`): all 5-minute averages of the last 24 h, newest first, with latest/lowest/highest/average. It reads the same
 retained history topics as the charts; slots the nodes have no value for come from what this browser received live, the rest
 says "no reading". Only 24 h exist anywhere, so older dates cannot be shown. Lists: bedroom temperature, humidity, pressure,
-CO2; living room light and six plants; study room temperature, humidity, pressure; rover flight controller and sensor health.
+CO2; living room light and six plants; bathroom temperature, humidity, pressure; rover flight controller and sensor health.
 Values without a history (gas, signal strength, uptime, rover attitude/power) have no list.
 
 ### Living room gas sensor (MQ-2 on the plant node)
@@ -210,39 +210,38 @@ The BLE plant node carries an MQ-2 gas sensor. The hub forwards it in
 ALARM; an alarm also marks the Living room card. The
 topology shows MQ-2 on the plant node. No history chart.
 
-### Study room tab (RX140 + ESP-01S study room node)
+### Bathroom tab (RX140 + ESP-01S bathroom node)
 
-The study room node (Renesas RX140 + ESP-01S Wi-Fi module + BME680; until 2026-12-24 the bathroom node) measures
-temperature, humidity and pressure. Firmware: `study_room_node` 2.x. It measures once a minute; every 5 min, or when a
+The bathroom node (Renesas RX140 + ESP-01S Wi-Fi module + BME680; 2026-12-24 to 2026-12-25 it was the study room node) measures
+temperature, humidity and pressure. Firmware: `bathroom_node` 2.x. It measures once a minute; every 5 min, or when a
 value has changed, it publishes over MQTT/TLS (no hub involved), says goodbye and sleeps; the page subscribes to three topics (the third is the history, below):
 
-- `<prefix>/study_room/status`: retained `online` / `offline` (last will; stays `online` while the node sleeps).
-- `<prefix>/study_room/state`: retained JSON every `period_s` seconds or sooner:
+- `<prefix>/bathroom/status`: retained `online` / `offline` (last will; stays `online` while the node sleeps).
+- `<prefix>/bathroom/state`: retained JSON every `period_s` seconds or sooner:
   `{"node","fw","uptime_s","ts"?,"rssi" (0 = unknown),"period_s","env":{"ok","temp_c","humidity","pressure_hpa","gas_kohm"?,"diag"}}`,
   without the values when `ok` is false.
 
-`cleanStudy()` validates every field (types, ranges, unknown fields dropped, payload size capped like the others).
-`pickStudy()` decides online/offline: offline on the last will or when the state is older than 2 * `period_s` + 60 s (180 s without `period_s`). A report received
+`cleanBath()` validates every field (types, ranges, unknown fields dropped, payload size capped like the others).
+`pickBath()` decides online/offline: offline on the last will or when the state is older than 2 * `period_s` + 60 s (180 s without `period_s`). A report received
 live is as old as the time since it arrived; a retained one is dated by its `ts` (hub-synchronised clock), and a retained
-one without `ts` has an unknown age, so the node shows offline until a live report arrives. `studyTiles()` builds the tiles:
+one without `ts` has an unknown age, so the node shows offline until a live report arrives. `bathTiles()` builds the tiles:
 temperature, humidity and pressure rated like the bedroom's, Wi-Fi signal, uptime (last report + its age,
-also on the topology card). The node appears in the Study room of the topology with a direct MQTT link to the broker.
-The old `bathroom` topics are no longer read.
+also on the topology card). The node appears in the Bathroom of the topology with a direct MQTT link to the broker.
 
 24 h charts (temperature, humidity, pressure; the bedroom's chart code with its own data): the node keeps 5-minute
-averages in its own flash and publishes all of them, retained, on `<prefix>/study_room/history` whenever a new
+averages in its own flash and publishes all of them, retained, on `<prefix>/bathroom/history` whenever a new
 5-minute slot starts: `{"step":300,"end","temp_c":[..],"humidity":[..],"pressure_hpa":[..],"gas_kohm":[..]}`, null = no value (at most
-~6 KB; `gas_kohm` since firmware 2.3.0). `setStudyHistory()` validates it with the hub's `parseHistory()` and replaces the previous message;
-`addStudyPoint()` adds the live reports in between. The charts stay while the node is offline or unplugged; a power
+~6 KB; `gas_kohm` since firmware 2.3.0). `setBathHistory()` validates it with the hub's `parseHistory()` and replaces the previous message;
+`addBathPoint()` adds the live reports in between. The charts stay while the node is offline or unplugged; a power
 cut loses at most the running 5 minutes.
 
 Air quality (VOC) = resistance of the room's gas sensor (`gas_kohm`, lower = more vapours): bedroom BME688 (hub 1.6.0+,
-`env.gas_kohm` + `history/gas_kohm`, last value `ROW_GAS` of each stored row, list `#bedroom/voc`), study room BME680. Each room is rated on its own. No absolute scale, so
+`env.gas_kohm` + `history/gas_kohm`, last value `ROW_GAS` of each stored row, list `#bedroom/voc`), bathroom BME680. Each room is rated on its own. No absolute scale, so
 `gasIndex()` turns it into an index 0..500 (lower = better) against the cleanest air of the room's last 24 h (90th percentile =
 25; half of that resistance = 93, a tenth = 250): up to 50 good, 100 moderate, 200 poor, above very poor. "Learning" until there are
 5 h of values; the first hour of a newly started sensor is left out (it still settles). Not comparable with an official AQI
-(vapours, not fine dust). Chart, list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since study room firmware 2.3.7 there is
-none in the study room: the gas measurement is off, the sensor cannot run its heater (see the node's README).
+(vapours, not fine dust). Chart, list (`#bathroom/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since bathroom firmware 2.3.7 there is
+none in the bathroom: the gas measurement is off, the sensor cannot run its heater (see the node's README).
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each
   `meshLayout()` (wide/tall). A node goes into a room with `room: '<id>'`
@@ -258,6 +257,18 @@ none in the study room: the gas measurement is off, the sensor cannot run its he
 
 The topic prefix `bbzorba/home-hub/v1` must match `CONFIG_APP_MQTT_TOPIC_PREFIX`
 in the hub firmware.
+
+### Study room tab (BeagleBone Black)
+
+The study room node is a BeagleBone Black with its own hardened Yocto system (repo `BeagleBoneBlack-Yocto`), connected by
+Ethernet. It has no sensors yet, so the tab shows the state of the system and no charts.
+
+- `<prefix>/study_room/status`: retained `online` / `offline` (last will).
+- `<prefix>/study_room/state`: retained JSON every `period_s` seconds:
+  `{"node":"study_room","fw":"0.1.0","uptime_s":4000,"ts":1798200000,"period_s":60,"sys":{"slot":"A","cpu_pct":4,"mem_pct":11,"data_pct":2,"net_mbit":100}}`
+
+`cleanStudy()` validates it, `pickBath()` decides online/offline by the same rules as for the bathroom node, `studyTiles()` builds the
+tiles for the tab, the dashboard and the topology.
 
 ## 4. Contact form
 

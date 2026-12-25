@@ -19,6 +19,7 @@
     <button type="button" role="tab" id="tab-dashboard" aria-controls="panel-dashboard" aria-selected="true">🏠 Dashboard</button>
     <button type="button" role="tab" id="tab-bedroom" aria-controls="panel-bedroom" aria-selected="false" tabindex="-1">🛏️ Bedroom</button>
     <button type="button" role="tab" id="tab-living" aria-controls="panel-living" aria-selected="false" tabindex="-1">🛋️ Living room</button>
+    <button type="button" role="tab" id="tab-bathroom" aria-controls="panel-bathroom" aria-selected="false" tabindex="-1">🛁 Bathroom</button>
     <button type="button" role="tab" id="tab-study" aria-controls="panel-study" aria-selected="false" tabindex="-1">📚 Study room</button>
     <button type="button" role="tab" id="tab-rover" aria-controls="panel-rover" aria-selected="false" tabindex="-1">🚁 Drone/Rover node</button>
 </div>
@@ -50,7 +51,7 @@
         <section class="live-card">
             <h3>🌡️ Bedroom <span id="badge-env" class="live-badge off">Offline</span></h3>
             <div class="live-grid live-grid-4" id="env"></div>
-            <p class="muted study-note" id="bedroom-gas-note" hidden>Air quality index from 0 to 500, lower is better: up to 50 good, up to 100 moderate, up to 200 poor, above that very poor. It comes from the BME688's gas sensor, measured every minute. 25 is the cleanest air of this room's last 24 hours; a new sensor learns for about 6 hours first. It reacts to vapours such as cooking fumes, cleaning products, perfume or alcohol, not to fine dust, so it can differ from an official air quality index. It is not a safety alarm.</p>
+            <p class="muted room-note" id="bedroom-gas-note" hidden>Air quality index from 0 to 500, lower is better: up to 50 good, up to 100 moderate, up to 200 poor, above that very poor. It comes from the BME688's gas sensor, measured every minute. 25 is the cleanest air of this room's last 24 hours; a new sensor learns for about 6 hours first. It reacts to vapours such as cooking fumes, cleaning products, perfume or alcohol, not to fine dust, so it can differ from an official air quality index. It is not a safety alarm.</p>
         </section>
         <div class="charts-head">
             <h2>Last 24 hours</h2>
@@ -71,18 +72,27 @@
         <div class="charts live-plants" id="charts-living"></div>
     </div>
 
-    <div id="panel-study" role="tabpanel" aria-labelledby="tab-study" hidden>
+    <div id="panel-bathroom" role="tabpanel" aria-labelledby="tab-bathroom" hidden>
         <section class="live-card">
-            <h3>📚 Study room <span id="badge-study" class="live-badge off">Offline</span>
-                <span id="study-age" class="muted live-src"></span></h3>
-            <div class="live-grid live-grid-4" id="study"></div>
-            <p class="muted study-note">Study room node (Renesas RX140 + ESP-01S Wi-Fi, BME680 sensor): it measures once a minute, reports straight to the broker every 5 minutes or when a value changes, and sleeps in between to save power.<span id="study-gas-note" hidden> Air quality index from 0 to 500, lower is better: up to 50 good, up to 100 moderate, up to 200 poor, above that very poor. It comes from the BME680's gas sensor, measured every 5 minutes. 25 is the cleanest air of this room's last 24 hours; a new sensor learns for about 6 hours first. It reacts to vapours such as cooking fumes, cleaning products, perfume or alcohol, not to fine dust, so it can differ from an official air quality index. It is not a safety alarm.</span></p>
+            <h3>🛁 Bathroom <span id="badge-bathroom" class="live-badge off">Offline</span>
+                <span id="bathroom-age" class="muted live-src"></span></h3>
+            <div class="live-grid live-grid-4" id="bathroom"></div>
+            <p class="muted room-note">Bathroom node (Renesas RX140 + ESP-01S Wi-Fi, BME680 sensor): it measures once a minute, reports straight to the broker every 5 minutes or when a value changes, and sleeps in between to save power.<span id="bathroom-gas-note" hidden> Air quality index from 0 to 500, lower is better: up to 50 good, up to 100 moderate, up to 200 poor, above that very poor. It comes from the BME680's gas sensor, measured every 5 minutes. 25 is the cleanest air of this room's last 24 hours; a new sensor learns for about 6 hours first. It reacts to vapours such as cooking fumes, cleaning products, perfume or alcohol, not to fine dust, so it can differ from an official air quality index. It is not a safety alarm.</span></p>
         </section>
         <div class="charts-head">
             <h2>Last 24 hours</h2>
             <p class="muted"><span class="hint-hover">Hover over</span><span class="hint-touch">Tap</span> a chart for the exact time and value, or open its name for all values as a list. Shaded band: the comfortable range. The node stores these values, so they stay when it is unplugged.</p>
         </div>
-        <div class="charts" id="charts-study"></div>
+        <div class="charts" id="charts-bathroom"></div>
+    </div>
+
+    <div id="panel-study" role="tabpanel" aria-labelledby="tab-study" hidden>
+        <section class="live-card">
+            <h3>📚 Study room <span id="badge-study" class="live-badge off">Offline</span>
+                <span id="study-age" class="muted live-src"></span></h3>
+            <div class="live-grid live-grid-4" id="study"></div>
+            <p class="muted room-note">Study room node (BeagleBone Black): a small hardened Linux that I build with Yocto. It has two copies of the system; an update over Ethernet is signed, goes into the unused copy, and the board returns to the old one by itself if the new one does not work.</p>
+        </section>
     </div>
 
     <div id="panel-rover" role="tabpanel" aria-labelledby="tab-rover" hidden>
@@ -218,7 +228,7 @@
 /* Dashboard tab: one column per node */
 .dash-intro { margin: 14px 0 0; }
 .dash-intro b { color: var(--ink); }
-.dash { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 14px 0 18px; }
+.dash { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin: 14px 0 18px; }
 .dash-col { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; min-width: 0; }
 .dash-head { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 10px; padding: 14px 16px 12px; background: var(--accent-soft); color: var(--ink); text-decoration: none; }
 .dash-col.off .dash-head { background: var(--surface-2); }
@@ -265,7 +275,7 @@
 .live-alarm[hidden] { display: none; }
 @keyframes live-alarm { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .live-alarm { animation: none; } }
-.study-note { font-size: .78rem; margin-bottom: 0; }
+.room-note { font-size: .78rem; margin-bottom: 0; }
 .live-src { font-size: .8rem; font-weight: 400; margin-left: .4rem; }
 .mesh-link.down { stroke: var(--muted); opacity: .35; }
 .mesh-ll rect { fill: var(--surface); stroke: currentColor; stroke-width: 1.2; }
