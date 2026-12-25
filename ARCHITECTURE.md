@@ -238,9 +238,10 @@ cut loses at most the running 5 minutes.
 
 Air quality (VOC) = resistance of the room's gas sensor (`gas_kohm`, lower = more vapours): bedroom BME688 (hub 1.6.0+,
 `env.gas_kohm` + `history/gas_kohm`, last value `ROW_GAS` of each stored row, list `#bedroom/voc`), study room BME680. Each room is rated on its own. No absolute scale, so
-`gasTrend()` rates it against the median of the last 24 h (`gasUsual()`, at least 6 h of values, before that "Learning"):
-below 0.5 "Much worse", below 0.75 "Worse", up to 1.33 "As usual", above "Better". Tile, chart (own column, `STUDY_COLS`),
-list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since study room firmware 2.3.7 there is
+`gasIndex()` turns it into an index 0..500 (lower = better) against the cleanest air of the room's last 24 h (90th percentile =
+25; half of that resistance = 93, a tenth = 250): up to 50 good, 100 moderate, 200 poor, above very poor. "Learning" until there are
+5 h of values; the first hour of a newly started sensor is left out (it still settles). Not comparable with an official AQI
+(vapours, not fine dust). Chart, list (`#study/voc`) and dashboard row only appear when the last 24 h contain a value (`gasSeen()`). Since study room firmware 2.3.7 there is
 none in the study room: the gas measurement is off, the sensor cannot run its heater (see the node's README).
 
 - Rooms are data: `ROOMS` (id, name) plus one rectangle per room in each

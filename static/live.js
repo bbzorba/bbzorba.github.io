@@ -31,10 +31,10 @@ var SERIES = [
     // Living room soil moisture: one chart, one line per plant (see PLANTS)
     { key: 'soil', name: 'Soil moisture (living room)', unit: '%', dec: 0, minSpan: 10, multi: true,
       empty: [0, 100] },
-    // Bedroom (BME688), study room (BME680, off since firmware 2.3.7): resistance of the gas sensor. No absolute scale (it differs from sensor to sensor and
-    // drifts), so it is rated against its own last 24 h, see gasTrend()
-    { key: 'gas_kohm', name: 'Air quality (VOC)', unit: 'kΩ', dec: 1, minSpan: 20, plain: true, gas: true,
-      empty: [0, 200], bandText: 'higher = cleaner air' }
+    // Bedroom (BME688), study room (BME680, off since firmware 2.3.7): the hub sends the gas sensor's resistance in kOhm, the
+    // page shows it as an index 0..500, see gasIndex()
+    { key: 'gas_kohm', name: 'Air quality (VOC)', unit: '/ 500', dec: 0, minSpan: 50, plain: true, gas: true,
+      band: [0, 50], empty: [0, 100], bandText: 'lower is better, good up to 50' }
 ];
 var GAS = 6;                        // its index in SERIES
 var STUDY_COLS = [0, 1, 2, GAS];    // the study room's stored columns: index in SERIES
@@ -343,35 +343,51 @@ function pickStudy(o) {
 
 function gasValue(v) { return ranged(v, 0.1, 10000); }
 
-// The usual gas resistance of a room ('bedroom', 'study'): the median of its last 24 h (one value per 5 minutes), null with
-// less than 6 h of values
-var GAS_MIN = 72, gasMemo = {};
+// Air quality index 0..500 (lower = better) from the resistance of a room's gas sensor. That resistance has no absolute scale
+// (it differs from sensor to sensor and drifts), so it is compared with the cleanest air of the room's own last 24 h: ref =
+// the 90th percentile of its 5-minute values = index 25. Half of it = 93, a third = 132, a tenth = 250. The first hour of a
+// newly started sensor (no value in the hour before) is left out: the resistance still settles. ref is null with less than 5 h
+// of values after that ("Learning").
+var GAS_MIN = 60, GAS_RUN_IN = 3600, gasMemo = {};
 function gasStats(room) {
     var study = room === 'study', m = gasMemo[room], n = study ? Object.keys(studyPoints).length : 0, src = study ? studyHist : sortedRows();
     if (!m || m.src !== src || m.n !== n) {
-        var from = nowS() - DAY, col = (study ? 3 : ROW_GAS) + 1, slot = {};
-        (study ? studyRows() : src).forEach(function (r) { if (r[0] >= from && num(r[col]) !== null) slot[Math.floor(r[0] / 300)] = r[col]; });
+        var from = nowS() - DAY, col = (study ? 3 : ROW_GAS) + 1, slot = {}, skip = [], prev = from, any = false;
+        (study ? studyRows() : src).forEach(function (r) {
+            if (r[0] < from || num(r[col]) === null) return;
+            if (r[0] - prev >= GAS_RUN_IN) skip.push([r[0], r[0] + GAS_RUN_IN]);
+            prev = r[0]; any = true;
+            if (!skip.length || r[0] >= skip[skip.length - 1][1]) slot[Math.floor(r[0] / 300)] = r[col];
+        });
         var v = Object.keys(slot).map(function (k) { return slot[k]; }).sort(function (a, b) { return a - b; });
-        m = gasMemo[room] = { src: src, n: n, any: v.length > 0, usual: v.length < GAS_MIN ? null : v[v.length >> 1] };
+        var wait = skip.length ? Math.max(0, skip[skip.length - 1][1] - nowS()) : 0;
+        m = gasMemo[room] = { src: src, n: n, any: any, skip: skip, ref: v.length < GAS_MIN ? null : v[Math.floor(v.length * 0.9)],
+                              ready: nowS() + wait + (GAS_MIN - v.length) * 300 };
     }
     return m;
 }
-function gasUsual(room) { return gasStats(room).usual; }
 // Air quality is only shown when the last 24 h have a value (older firmware or a gas sensor that does not work: none)
 function gasSeen(room) { return gasStats(room).any; }
+// Chart and list: only when there is an index
+function gasReady(room) { return gasStats(room).ref !== null; }
 
-// [level, word] against the usual value; more VOCs = lower resistance
-function gasTrend(v, room) {
-    var u = gasUsual(room);
-    if (num(v) === null) return null;
-    if (u === null) return [null, 'Learning'];
-    var r = v / u;
-    return r < 0.5 ? ['poor', 'Much worse'] : r < 0.75 ? ['fair', 'Worse'] : r <= 1.33 ? ['good', 'As usual'] : ['good', 'Better'];
+// Index of a resistance (kOhm), t (optional) = its time or the start of its 5 minutes; null while learning or in the sensor's first hour
+function gasIndex(room, v, t) {
+    var m = gasStats(room);
+    if (num(v) === null || m.ref === null) return null;
+    if (t !== undefined && m.skip.some(function (x) { return t >= x[0] - 300 && t < x[1]; })) return null;
+    return Math.round(Math.min(500, Math.max(0, 25 + 225 * Math.log(m.ref / v) / Math.LN10)));
+}
+function gasLevel(x) {
+    return x === null ? null : x <= 50 ? ['good', 'Good'] : x <= 100 ? ['fair', 'Moderate'] : x <= 200 ? ['poor', 'Poor'] : ['poor', 'Very poor'];
 }
 
 function vocTile(on, v, room) {
-    var t = on ? gasTrend(v, room) : null;
-    return [SERIES[GAS].name, fmtVal(GAS, t ? v : null), t ? (t[0] ? 'lvl-' + t[0] : '') : 'na', t ? t[1] : 'not available'];
+    var name = SERIES[GAS].name, x, l;
+    if (!on || num(v) === null) return [name, 'N/A', 'na', 'not available'];
+    if (!gasReady(room)) return [name, 'Learning', '', 'index from about ' + fmtHM.format(new Date(gasStats(room).ready * 1000))];
+    x = gasIndex(room, v); l = gasLevel(x);
+    return [name, fmtVal(GAS, x), 'lvl-' + l[0], l[1]];
 }
 
 // Uptime now = the last report plus its age (the node reports every few minutes)
@@ -698,7 +714,7 @@ function renderEnv() {
         var v = latest[i], lv = level(i, v);
         return [s.name, fmtVal(i, v), lv ? 'lvl-' + lv[0] : 'na', lv ? lv[1] : 'not available'];
     }).concat(gasSeen('bedroom') ? [vocTile(true, latest[ROW_GAS], 'bedroom')] : []),
-        ['bedroom/temperature', 'bedroom/humidity', 'bedroom/pressure', 'bedroom/co2'].concat(gasSeen('bedroom') ? ['bedroom/voc'] : [])));
+        ['bedroom/temperature', 'bedroom/humidity', 'bedroom/pressure', 'bedroom/co2'].concat(gasReady('bedroom') ? ['bedroom/voc'] : [])));
     var note = document.getElementById('bedroom-gas-note');
     if (note) note.hidden = !gasSeen('bedroom');
 }
@@ -744,7 +760,7 @@ function applyStudy(force) {
     if (!force && key === studyKey) return false;
     studyKey = key; studySel = sel;
     var el = document.getElementById('study');
-    if (el) el.innerHTML = tiles(linked(t, ['study/temperature', 'study/humidity', 'study/pressure'].concat(gasSeen('study') ? ['study/voc'] : [])));
+    if (el) el.innerHTML = tiles(linked(t, ['study/temperature', 'study/humidity', 'study/pressure'].concat(gasReady('study') ? ['study/voc'] : [])));
     setBadge('badge-study', sel.online);
     var note = document.getElementById('study-gas-note');
     if (note) note.hidden = !gasSeen('study');
@@ -1267,7 +1283,7 @@ function meshModel(o) {
     var fc = m7Status(rv);
     var rows = {
         hub: [['Temperature', fmtVal(0, env[0])], ['Humidity', fmtVal(1, env[1])], ['CO₂', fmtVal(3, env[3])],
-              ['Pressure', fmtVal(2, env[2])]].concat(gasSeen('bedroom') ? [['Air quality', fmtVal(GAS, env[ROW_GAS])]] : [], [['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)],
+              ['Pressure', fmtVal(2, env[2])]].concat(gasSeen('bedroom') ? [['Air quality', vocTile(true, env[ROW_GAS], 'bedroom')[1]]] : [], [['RAM in use', pct(h.ram_pct)], ['Wi-Fi signal', dBm(hubRssi)],
               ['Uptime', ranged(h.uptime_s, 0, 1e10) === null ? 'N/A' : duration(h.uptime_s)]]),
         living: plants.concat([['Light', livOn ? fmtVal(4, env[4]) : 'N/A'], [viaWifi ? 'Wi-Fi signal' : 'BLE signal', dBm(livOn ? bleRssi : null)]]),
         study: [['Temperature', sm[0][1]], ['Humidity', sm[1][1]], ['Pressure', sm[2][1]]].concat(gasSeen('study') ? [['Air quality', sm[3][1]]] : [], [['Wi-Fi signal', dBm(st ? st.rssi : null)], ['Uptime', studyUptime(st)]]),
@@ -1322,13 +1338,13 @@ function dashModel(o, on) {
         { id: 'hub', tab: 'bedroom', icon: '🛏️', name: 'Bedroom', hw: 'Home hub · ESP32-C6', online: on.hub, rows: [
             room('Temperature', 0, hubEnv[0], 'bedroom/temperature'), room('Humidity', 1, hubEnv[1], 'bedroom/humidity'),
             room('Pressure', 2, hubEnv[2], 'bedroom/pressure'), room('CO₂', 3, hubEnv[3], 'bedroom/co2')]
-            .concat(gasSeen('bedroom') ? [tile(vocTile(on.hub, hubEnv[ROW_GAS], 'bedroom'), null, 'bedroom/voc')] : [],
+            .concat(gasSeen('bedroom') ? [tile(vocTile(on.hub, hubEnv[ROW_GAS], 'bedroom'), null, gasReady('bedroom') ? 'bedroom/voc' : undefined)] : [],
                 [tile(signalTile(on.hub ? h.rssi : null, true)), up(on.hub ? h.uptime_s : null)]) },
         { id: 'living', tab: 'living', icon: '🛋️', name: 'Living room', hw: 'Plant node · nRF54L15', online: on.living, rows:
             living.concat([tile(gasTile(on.living ? lr : null)), tile(signalTile(on.living ? lr.rssi : null, on.viaWifi), on.viaWifi ? null : 'Bluetooth')]) },
         { id: 'study', tab: 'study', icon: '📚', name: 'Study room', hw: 'Climate node · RX140', online: !!st, rows: [
             room('Temperature', 0, st ? st.env[0] : null, 'study/temperature'), room('Humidity', 1, st ? st.env[1] : null, 'study/humidity'),
-            room('Pressure', 2, st ? st.env[2] : null, 'study/pressure')].concat(gasSeen('study') ? [tile(vocTile(!!st, st ? st.env[3] : null, 'study'), null, 'study/voc')] : [], [tile(signalTile(st ? st.rssi : null, true)),
+            room('Pressure', 2, st ? st.env[2] : null, 'study/pressure')].concat(gasSeen('study') ? [tile(vocTile(!!st, st ? st.env[3] : null, 'study'), null, gasReady('study') ? 'study/voc' : undefined)] : [], [tile(signalTile(st ? st.rssi : null, true)),
             row('Uptime', studyUptime(st))]) },
         { id: 'rover', tab: 'rover', icon: '🚁', name: 'Drone/Rover', hw: 'Linux + ArduPilot · i.MX 8M Plus', online: on.rover, rows: [
             tile(t['Flight controller (M7)'], 'Flight controller', 'rover/flight-controller'), tile(t['Sensor health'], null, 'rover/sensor-health'),
@@ -1738,7 +1754,8 @@ function yDomain(s, vs, bands) {
     var st = +niceStep((hi - lo) / 3).toPrecision(3);
     lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
     // physical limits (never cut the data: it is inside them)
-    if (s.key === 'co2_ppm' || s.key === 'humidity' || s.key === 'gas_kohm') lo = Math.max(0, lo);
+    if (s.key === 'co2_ppm' || s.key === 'humidity') lo = Math.max(0, lo);
+    if (s.gas) { lo = Math.max(0, lo); hi = Math.min(500, hi); }
     if (s.key === 'humidity') hi = Math.min(100, hi);
     if (s.key === 'lux') lo = 0;
     if (s.multi) { lo = Math.max(0, lo); hi = Math.min(100, hi); }
@@ -1747,7 +1764,7 @@ function yDomain(s, vs, bands) {
 
 function draw(c) {
     var room = c.study ? 'study' : 'bedroom';
-    if (c.i === GAS) c.el.parentNode.hidden = !gasSeen(room);
+    if (c.i === GAS) c.el.parentNode.hidden = !gasReady(room);
     var s = SERIES[c.i], W = c.el.clientWidth, H = c.el.clientHeight;
     if (!W || !H) return;
     var now = nowS(), x0 = now - DAY;
@@ -1792,18 +1809,20 @@ function draw(c) {
         var cur = c.study ? (studySel.online && studySel.env ? studySel.env[c.col] : null) : latest[c.col];
         c.data = noLight ? [] : (c.study ? studyRows() : sortedRows()).filter(function (r) { return r[0] >= x0 && r[0] <= now && num(r[c.col + 1]) !== null; })
             .map(function (r) { return [r[0], r[c.col + 1]]; });
+        if (c.i === GAS) {
+            c.data = c.data.map(function (d) { return [d[0], gasIndex(room, d[1], d[0])]; }).filter(function (d) { return d[1] !== null; });
+            cur = gasIndex(room, cur);
+        }
         vs = c.data.map(function (d) { return d[1]; });
-        var usual = c.i === GAS ? gasUsual(room) : null;
-        bands = usual !== null ? [[usual * 0.75, usual * 1.33]] : s.band ? [s.band] : s.plain ? [] : [s.good];
+        bands = s.band ? [s.band] : s.plain ? [] : [s.good];
         // Header: current value with its level, and 24 h min/max
-        var lv = c.i === GAS ? gasTrend(cur, room) : level(c.i, cur);
-        if (lv && !lv[0]) lv = null;
+        var lv = c.i === GAS ? gasLevel(cur) : level(c.i, cur);
         nowEl.textContent = fmtVal(c.i, cur);
         nowEl.className = 'chart-now ' + (lv ? 'lvl-' + lv[0] : (s.plain && cur !== null ? '' : 'na'));
         meta = s.bandText;
         if (c.data.length)
             meta = 'min ' + fixed(Math.min.apply(null, vs), s.dec) + ' · max ' + fixed(Math.max.apply(null, vs), s.dec) +
-                ' ' + s.unit + ' · ' + s.bandText + (usual !== null ? ' · shaded: usual here' : '');
+                ' ' + s.unit + ' · ' + s.bandText;
         else
             empty = s.key === 'co2_ppm' && latest[3] === null ? 'No CO₂ readings yet' : s.key === 'lux' && latest[4] === null ? (living.online ? 'Light sensor not available' : 'No light readings yet') : 'Collecting readings…';
     }
@@ -2017,6 +2036,7 @@ function listRows(def, now) {
         }
         for (var q in live) if (vals[q] === undefined) vals[q] = live[q].reduce(function (a, x) { return a + x; }, 0) / live[q].length;
     }
+    if (def.gas) Object.keys(vals).forEach(function (k) { vals[k] = gasIndex(def.room, vals[k], +k); if (vals[k] === null) delete vals[k]; });
     var newest = Math.floor(now / step) * step, first = newest - DAY + step, out = [], last = null;
     for (var t = newest; t >= first; t -= step) out.push({ t: t, v: vals[t] === undefined ? null : vals[t] });
     for (var o in vals) if (+o < first && (!last || +o > last.t)) last = { t: +o, v: vals[o] };
@@ -2026,7 +2046,7 @@ function listRows(def, now) {
 // [text, level, word] of one list value
 function listValue(def, v) {
     if (def.strip) return [def.words[v], v ? 'good' : 'poor', ''];
-    if (def.gas) { var g = gasTrend(v, def.room); return [fmtVal(GAS, v), g[0], g[0] ? g[1] : '']; }
+    if (def.gas) { var g = gasLevel(v); return [fmtVal(GAS, v), g[0], g[1]]; }
     var lv = def.i >= NB ? plantLevel(def.i - NB, v) : level(def.i, v);
     return [def.i >= NB ? fixed(v, 0) + ' %' : fmtVal(def.i, v), lv ? lv[0] : null, lv ? lv[1] : ''];
 }
@@ -2046,8 +2066,8 @@ var listDef = null, listKey = '', listGot = false, listChips = null, listGas = '
 var fmtLong = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
 function renderList() {
-    var def = listDef, seen = def.room + gasSeen(def.room);
-    if (listGas !== seen) { listGas = seen; listChips(); }   // the VOC entry appears with its first value
+    var def = listDef, seen = def.room + gasReady(def.room);
+    if (listGas !== seen) { listGas = seen; listChips(); }   // the VOC entry appears with the first index
     var now = nowS(), l = listRows(def, now), key = JSON.stringify([def.id, l, listGot]);
     if (key === listKey) return;
     listKey = key;
@@ -2108,7 +2128,7 @@ function openList() {
         return [LISTS.filter(function (y) { return y.room === x.id; })[0].id, x.name, x === room];
     }));
     listChips = function () {
-        document.getElementById('list-sensors').innerHTML = chips(LISTS.filter(function (x) { return x.room === def.room && (!x.gas || x === def || gasSeen(x.room)); })
+        document.getElementById('list-sensors').innerHTML = chips(LISTS.filter(function (x) { return x.room === def.room && (!x.gas || x === def || gasReady(x.room)); })
             .map(function (x) { return [x.id, x.name, x === def]; }));
     };
     listChips();
@@ -2270,8 +2290,8 @@ function start() {
 
 // In a browser: run. Under Node (tests/live.test.js): export the pure functions.
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, ROW_GAS: ROW_GAS, gasSeen: gasSeen, vocTile: vocTile, GAP: GAP, moist: moist, plantLevel: plantLevel,
-        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, gasTile: gasTile, pickStudy: pickStudy, studyTiles: studyTiles, gasTrend: gasTrend, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
+    module.exports = { PLANTS: PLANTS, NB: NB, NP: NP, NV: NV, ROW_GAS: ROW_GAS, gasSeen: gasSeen, gasReady: gasReady, gasStats: gasStats, gasIndex: gasIndex, vocTile: vocTile, GAP: GAP, moist: moist, plantLevel: plantLevel,
+        plantTiles: plantTiles, cleanState: cleanState, cleanNode: cleanNode, cleanNodeStatus: cleanNodeStatus, pickLiving: pickLiving, SERIES: SERIES, level: level, fmtVal: fmtVal, cleanStudy: cleanStudy, gasTile: gasTile, pickStudy: pickStudy, studyTiles: studyTiles, NODE_STALE_S: NODE_STALE_S, envValues: envValues, storedPoints: storedPoints,
         parseHistory: parseHistory, saveLast: saveLast, loadLast: loadLast, plantSeries: plantSeries, valuesAt: valuesAt, moistSummary: moistSummary,
         marker: marker, esc: esc, cleanRos: cleanRos, rosStatus: rosStatus, rosTiles: rosTiles, agoText: agoText, ROS_STALE_S: ROS_STALE_S, signalTile: signalTile, isRover: isRover, roverGroups: roverGroups, cleanRover: cleanRover, statusRuns: statusRuns, setRoverHistory: setRoverHistory,
         statusStrip: statusStrip, getRoverHist: function () { return roverHist; }, unhealthyNames: unhealthyNames, plantBands: plantBands, fitBand: fitBand, yDomain: yDomain, stamp: stamp, setHistory: setHistory, sortedRows: sortedRows, setStudyHistory: setStudyHistory, addStudyPoint: addStudyPoint, studyRows: studyRows, addPoint: addPoint, LISTS: LISTS, listRows: listRows, listRuns: listRuns, listValue: listValue, TABS: TABS,
