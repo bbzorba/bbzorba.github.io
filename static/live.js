@@ -389,7 +389,7 @@ function watchTiles(sel) {
     var o = get('out_min'), w = get('win_min'), ms = get('broker_ms'), b = get('blocked'), g = get('upd_ok'), r = get('upd_back');
     return [up('Bedroom hub', 'up_hub'), up('Living room node', 'up_living'), up('Bathroom node', 'up_bath'),
         t('Internet connection', o === null || !w ? null : o ? duration(o * 60) : 'No outage', o ? 'lvl-fair' : 'lvl-good', o ? 'without connection' : 'all the time'),
-        t('Answer of the MQTT broker', ms === null ? null : ms < 10000 ? fixed(ms, 0) + ' ms' : fixed(ms / 1000, 0) + ' s', ms < 1000 ? 'lvl-good' : 'lvl-fair', ms < 1000 ? 'Normal' : 'Slow'),
+        t('Answer of the MQTT broker', ms === null ? null : ms < 10000 ? fixed(ms, 0) + ' ms' : fixed(ms / 1000, 0) + ' s', ms < 1000 ? 'lvl-good' : 'lvl-fair', ms < 1000 ? 'median of the last hour' : 'Slow'),
         t('Blocked access attempts', b === null ? null : fixed(b, 0), '', 'by the firewall'),
         t('System updates', g === null || r === null ? null : fixed(g, 0) + ' installed', '', r === null ? '' : fixed(r, 0) + ' taken back'),
         t('Watching since', w === null ? null : w >= 1439 ? '24 h' : duration(w * 60), '', w >= 1439 ? 'or longer' : 'the values cover this time')];

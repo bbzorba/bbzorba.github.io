@@ -940,7 +940,7 @@ test('study room node: fields validated, tiles, N/A while offline', function () 
 test('study room node: what it noticed about the smart home', function () {
     var more = { net: { broker_ms: 84, out_min: 0, win_min: 1440 }, up: { hub: 100, living_room: 98.6, bathroom: 42 }, sec: { blocked: 7 }, upd: { ok: 3, back: 1 } };
     assert.deepStrictEqual(L.watchTiles(bbb(more)), [['Bedroom hub', '100 %', 'lvl-good', 'of the time online'], ['Living room node', '98.6 %', 'lvl-fair', 'of the time online'],
-        ['Bathroom node', '42.0 %', 'lvl-poor', 'of the time online'], ['Internet connection', 'No outage', 'lvl-good', 'all the time'], ['Answer of the MQTT broker', '84 ms', 'lvl-good', 'Normal'],
+        ['Bathroom node', '42.0 %', 'lvl-poor', 'of the time online'], ['Internet connection', 'No outage', 'lvl-good', 'all the time'], ['Answer of the MQTT broker', '84 ms', 'lvl-good', 'median of the last hour'],
         ['Blocked access attempts', '7', '', 'by the firewall'], ['System updates', '3 installed', '', '1 taken back'], ['Watching since', '24 h', '', 'or longer']]);
     var t = L.watchTiles(bbb({ net: { broker_ms: 12000, out_min: 75, win_min: 90 }, up: { hub: null } }));
     assert.deepStrictEqual([t[0][1], t[3][1], t[4][1], t[7][1]], ['N/A', '1 h 15 min', '12 s', '1 h 30 min']);
